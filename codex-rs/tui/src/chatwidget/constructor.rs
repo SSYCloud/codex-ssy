@@ -69,7 +69,12 @@ impl ChatWidget {
         let header = Self::placeholder_session_header_cell(&config);
         let active_cell = Some(header);
 
-        let current_cwd = Some(config.cwd.to_path_buf());
+        let current_cwd = PathUri::from_abs_path(&config.cwd);
+        let current_workspace_roots = config
+            .workspace_roots
+            .iter()
+            .map(PathUri::from_abs_path)
+            .collect();
         let effective_service_tier = crate::service_tier_resolution::effective_service_tier(
             &config,
             &local_settings.notices,
@@ -124,6 +129,7 @@ impl ChatWidget {
             config,
             local_settings,
             config_panel_tui,
+            config_panel_reasoning_summary: None,
             effective_service_tier,
             skills_all: Vec::new(),
             skills_initial_state: None,
@@ -134,6 +140,8 @@ impl ChatWidget {
             has_codex_backend_auth,
             model_catalog,
             model_popup_request_id: None,
+            cloud_picker_selection: None,
+            pending_cloud_turn_settings: None,
             permission_popup_pending: false,
             permission_popup_request_id: None,
             permission_discovery: None,
@@ -146,7 +154,12 @@ impl ChatWidget {
             initial_user_message,
             status_account_display,
             remote_connection: None,
+            app_server_path_convention: None,
+            statusline_feature_enabled: false,
+            statusline_read: None,
+            statusline_disconnected: false,
             snapshot_local_images: false,
+            thread_params_mode: crate::app_server_session::ThreadParamsMode::Embedded,
             pending_image_submission: None,
             local_worktree_operations: true,
             windows_sandbox_local_server: false,
@@ -157,6 +170,7 @@ impl ChatWidget {
             token_info: None,
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
+            inherited_quota_provider: None,
             refreshing_status_outputs: Vec::new(),
             next_status_refresh_request_id: 0,
             pending_rate_limit_reset_request_id: None,
@@ -167,6 +181,8 @@ impl ChatWidget {
             pending_rate_limit_reset_hint: None,
             available_rate_limit_reset_credits: None,
             next_rate_limit_reset_request_id: 0,
+            account_plan: initial_plan_type,
+            quota_plan: None,
             plan_type: initial_plan_type,
             codex_rate_limit_reached_type: None,
             codex_spend_control_reached: None,
@@ -208,11 +224,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             pending_terminal_restore: None,
             mcp_startup_status: None,
-            mcp_startup_expected_servers: None,
-            mcp_startup_ignore_updates_until_next_start: false,
-            mcp_startup_allow_terminal_only_next_round: false,
-            mcp_startup_pending_next_round: HashMap::new(),
-            mcp_startup_pending_next_round_saw_starting: false,
+            mcp_startup_last_diagnostics: HashMap::new(),
             connectors: ConnectorsState::default(),
             ide_context: IdeContextState::default(),
             plugins_cache: PluginsCacheState::default(),
@@ -246,7 +258,9 @@ impl ChatWidget {
             thread_rename_block_message: None,
             active_side_conversation: false,
             blocks_direct_input: false,
-            external_writer_view: false,
+            read_only_thread: None,
+            read_only_history: false,
+            thread_settings_confirmed: false,
             provider_error: None,
             fork_in_progress: false,
             misalignment_policy_violation: None,
@@ -255,6 +269,7 @@ impl ChatWidget {
             forked_from: None,
             interrupted_turn_notice_mode: InterruptedTurnNoticeMode::Default,
             input_queue: InputQueueState::default(),
+            thread_stream_disconnected: false,
             safety_buffering_prompt: None,
             safety_buffering_source: UserMessageSource::Prompt,
             chat_keymap,
@@ -266,6 +281,7 @@ impl ChatWidget {
             pending_notification: None,
             quit_shortcut_expires_at: None,
             new_backend_label: None,
+            cloud_environment_name: None,
             quick_dial_menu: false,
             quick_dial_menu_key_guard: None,
             quit_shortcut_key: None,
@@ -274,6 +290,8 @@ impl ChatWidget {
             feedback,
             current_rollout_path: None,
             current_cwd,
+            current_workspace_roots,
+            primary_environment_cwd: None,
             workspace_command_runner,
             instruction_source_paths: Vec::new(),
             session_network_proxy: None,
@@ -296,7 +314,6 @@ impl ChatWidget {
             status_line_git_summary_lookup_complete: false,
             status_line_workspace_headline: None,
             status_line_workspace_headline_pending_request_id: None,
-            next_status_line_workspace_headline_request_id: 0,
             status_line_workspace_headline_last_requested_at: None,
             status_line_workspace_messages_disabled: false,
             thread_usage: thread_usage::ThreadUsageState::default(),

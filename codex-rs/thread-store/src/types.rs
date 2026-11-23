@@ -18,6 +18,7 @@ use codex_protocol::protocol::GitInfo;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadMemoryMode as MemoryMode;
 use codex_protocol::protocol::ThreadSource;
@@ -69,6 +70,17 @@ pub struct ThreadPersistenceMetadata {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtraConfig {}
 
+/// Controls whether history inherited from a fork's source thread is returned by `list_turns`
+/// and `list_items`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum InheritedHistoryVisibility {
+    /// Include inherited history in `list_turns` and `list_items`.
+    #[default]
+    Full,
+    /// Omit inherited history from `list_turns` and `list_items`.
+    ModelContextOnly,
+}
+
 /// Parameters required to create a persisted thread.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateThreadParams {
@@ -110,10 +122,13 @@ pub struct CreateThreadParams {
     pub history_mode: ThreadHistoryMode,
     /// Exclusive prefix of another paginated rollout inherited by this thread.
     pub history_base: Option<HistoryPosition>,
+    /// Visibility of the history inherited through `history_base`.
+    #[serde(default)]
+    pub inherited_history_visibility: InheritedHistoryVisibility,
     /// First rollout ordinal that belongs to this subagent's projected history.
     pub subagent_history_start_ordinal: Option<u64>,
     /// Initial context-window identity captured when the thread was created.
-    pub initial_window_id: String,
+    pub initial_window_id: codex_protocol::ContextWindowId,
     /// Runtime workspace roots at creation, excluding permission-profile roots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
@@ -244,6 +259,8 @@ pub struct PreparedFork {
     pub history_base: Option<HistoryPosition>,
     /// Bounded model context selected by the requested fork boundary.
     pub model_context: Arc<Vec<RolloutItem>>,
+    /// Opening preview from the frozen transcript when compaction omitted it from model context.
+    pub preview_before_compaction: Option<String>,
     /// Prevents the source thread from being deleted until the child's history reference is
     /// finalized.
     ///
@@ -264,6 +281,7 @@ impl PreparedFork {
             source_thread_id,
             history_base,
             model_context,
+            preview_before_compaction: None,
             _source_reservation: Some(Box::new(source_reservation)),
         }
     }
@@ -279,6 +297,7 @@ impl PreparedFork {
             source_thread_id,
             history_base,
             model_context,
+            preview_before_compaction: None,
             _source_reservation: None,
         }
     }
@@ -333,6 +352,8 @@ pub enum SortDirection {
 /// Parent relationship used to filter thread listings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThreadRelationFilter {
+    /// Include attached threads alongside ordinary threads for search.
+    IncludeAttached,
     /// Return only threads whose immediate parent is the given thread.
     DirectChildrenOf(ThreadId),
     /// Return every thread transitively descended from the given thread.
@@ -341,9 +362,21 @@ pub enum ThreadRelationFilter {
     AttachedThreadsOf(ThreadId),
 }
 
+impl ThreadRelationFilter {
+    /// Whether the caller requested relatives of one particular thread.
+    pub fn is_parent_scoped(self) -> bool {
+        match self {
+            Self::IncludeAttached => false,
+            Self::DirectChildrenOf(_) | Self::DescendantsOf(_) | Self::AttachedThreadsOf(_) => true,
+        }
+    }
+}
+
 /// Parameters for listing threads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListThreadsParams {
+    /// Restrict the list to these IDs. An empty list matches nothing.
+    pub included_thread_ids: Option<Vec<ThreadId>>,
     /// Maximum number of threads to return.
     pub page_size: usize,
     /// Opaque cursor returned by a previous list call.
@@ -376,9 +409,54 @@ pub struct ListThreadsParams {
     pub use_state_db_only: bool,
 }
 
+/// Source categories accepted by thread content search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThreadSearchSourceKind {
+    Cli,
+    VsCode,
+    Exec,
+    AppServer,
+    SubAgent,
+    SubAgentReview,
+    SubAgentCompact,
+    SubAgentThreadSpawn,
+    SubAgentOther,
+    Unknown,
+}
+
+impl ThreadSearchSourceKind {
+    /// Determine whether a stored session source belongs to this category.
+    pub fn matches(self, source: &SessionSource) -> bool {
+        match self {
+            Self::Cli => matches!(source, SessionSource::Cli),
+            Self::VsCode => matches!(source, SessionSource::VSCode),
+            Self::Exec => matches!(source, SessionSource::Exec),
+            Self::AppServer => matches!(source, SessionSource::Mcp),
+            Self::SubAgent => matches!(source, SessionSource::SubAgent(_)),
+            Self::SubAgentReview => {
+                matches!(source, SessionSource::SubAgent(SubAgentSource::Review))
+            }
+            Self::SubAgentCompact => {
+                matches!(source, SessionSource::SubAgent(SubAgentSource::Compact))
+            }
+            Self::SubAgentThreadSpawn => matches!(
+                source,
+                SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+            ),
+            Self::SubAgentOther => {
+                matches!(source, SessionSource::SubAgent(SubAgentSource::Other(_)))
+            }
+            Self::Unknown => matches!(source, SessionSource::Unknown),
+        }
+    }
+}
+
 /// Parameters for searching thread content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchThreadsParams {
+    #[serde(default)]
+    pub include_attached_threads: bool,
     /// The current login when searching account-scoped local history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<crate::LocalHistoryAccount>,
@@ -392,6 +470,9 @@ pub struct SearchThreadsParams {
     pub sort_direction: SortDirection,
     /// Allowed session sources. Empty means implementation default.
     pub allowed_sources: Vec<SessionSource>,
+    /// Exact source categories to apply before pagination. None accepts any allowed source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_kinds: Option<Vec<ThreadSearchSourceKind>>,
     /// Whether archived threads should be searched instead of active threads.
     pub archived: bool,
     /// Visible thread content to search for.
@@ -656,6 +737,9 @@ pub struct StoredThread {
     pub rollout_path: Option<PathBuf>,
     /// Source thread id when this thread was forked from another thread.
     pub forked_from_id: Option<ThreadId>,
+    /// Parent that owns this persisted attached thread, independent of fork or spawn lineage.
+    #[serde(default)]
+    pub attached_to_thread_id: Option<ThreadId>,
     /// The ID of the parent thread. This will only be set if this thread is a subagent.
     pub parent_thread_id: Option<ThreadId>,
     /// Best available user-facing preview, usually the first user message.

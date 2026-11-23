@@ -5,7 +5,6 @@
 mod approval_request;
 mod coverage;
 mod decision;
-mod feedback;
 mod input_budget;
 mod permissions;
 mod prompt;
@@ -21,9 +20,12 @@ pub(crate) use request_budget::ExhaustedReviewBudget;
 pub(crate) use request_budget::prepare_prompt as prepare_guardian_prompt;
 mod response_resampling;
 pub(crate) use response_resampling::ResponseResampling;
+mod inference;
 mod review;
 mod review_session;
 mod reviewer_config;
+pub use inference::GuardianInferenceContext;
+pub(crate) use inference::GuardianReviewerInference;
 pub use reviewer_config::guardian_policy_model;
 pub(crate) use reviewer_config::resolve_review_model;
 mod routing;
@@ -36,6 +38,7 @@ pub(crate) use score_authorization::ServingAssessment;
 #[cfg(test)]
 pub(crate) mod test_host;
 
+use codex_protocol::RequestCountry;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::openai_models::CatalogModel;
 use std::sync::Arc;
@@ -94,9 +97,12 @@ pub(crate) use codex_guardian_reviewer::GUARDIAN_MAX_NODE_REPL_TOOL_RESULT_TOKEN
 /// MCP elicitations use their live invocation's issuing step when available, otherwise turn inputs.
 #[derive(Clone)]
 pub(crate) struct GuardianReviewContext {
+    pub(crate) request_country: RequestCountry,
     pub(crate) serving_assessment: Option<Arc<ServingAssessment>>,
     /// The latest response ID and its connection affinity when review was requested.
     pub(crate) parent_response: Option<Arc<ParentResponse>>,
+    /// A host-verified, still-running tool invocation that requested this nested review.
+    pub(crate) enclosing_invocation_id: Option<String>,
     turn: Arc<TurnContext>,
     review_execution: Option<codex_direct_tool_timing::ReviewExecution>,
     environments: TurnEnvironmentSnapshot,
@@ -139,8 +145,10 @@ impl GuardianReviewContext {
         environments: &TurnEnvironmentSnapshot,
     ) -> Self {
         Self {
+            request_country: settings.request_country().clone(),
             serving_assessment: None,
             review_execution: None,
+            enclosing_invocation_id: None,
             parent_response: turn.extension_data.get::<ParentResponse>(),
             environments: environments.clone(),
             project_instructions: None,
@@ -166,8 +174,10 @@ impl GuardianReviewContext {
 impl From<&Arc<StepContext>> for GuardianReviewContext {
     fn from(step: &Arc<StepContext>) -> Self {
         Self {
+            request_country: step.settings.request_country().clone(),
             serving_assessment: step.serving_assessment.clone(),
             review_execution: None,
+            enclosing_invocation_id: None,
             parent_response: step.turn.extension_data.get::<ParentResponse>(),
             turn: Arc::clone(&step.turn),
             environments: step.environments.clone(),
@@ -185,8 +195,10 @@ impl From<&Arc<StepContext>> for GuardianReviewContext {
 impl From<Arc<TurnContext>> for GuardianReviewContext {
     fn from(turn: Arc<TurnContext>) -> Self {
         Self {
+            request_country: turn.initial_settings.request_country().clone(),
             serving_assessment: None,
             review_execution: None,
+            enclosing_invocation_id: None,
             parent_response: turn.extension_data.get::<ParentResponse>(),
             environments: turn.initial_environments.clone(),
             project_instructions: None,

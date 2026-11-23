@@ -257,7 +257,6 @@ fn shengsuanyun_model_to_model_info(model: ShengSuanYunModel) -> ModelInfo {
         default_verbosity: None,
         apply_patch_tool_type: Some(ApplyPatchToolType::Freeform),
         web_search_tool_type: WebSearchToolType::Text,
-        web_search_provider: None,
         truncation_policy: TruncationPolicyConfig::bytes(/* limit */ 10_000),
         supports_image_detail_original: false,
         context_window: model.context_window,
@@ -278,6 +277,7 @@ fn shengsuanyun_model_to_model_info(model: ShengSuanYunModel) -> ModelInfo {
         tool_mode: None,
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
+        multi_agent_tools_in_code_mode: None,
     }
 }
 

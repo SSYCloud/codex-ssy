@@ -28,7 +28,7 @@ use codex_protocol::approvals::GuardianAssessmentDecisionSource as CoreGuardianA
 use codex_protocol::approvals::GuardianCommandSource as CoreGuardianCommandSource;
 use codex_protocol::items::AgentMessageContent as CoreAgentMessageContent;
 pub use codex_protocol::items::AgentMessageDelivery;
-use codex_protocol::items::AgentMessageDisplay as CoreAgentMessageDisplay;
+pub use codex_protocol::items::AgentMessageDisplay;
 use codex_protocol::items::AgentMessageModeration as CoreAgentMessageModeration;
 pub use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::CollabAgentTool as CoreCollabAgentTool;
@@ -154,6 +154,7 @@ pub enum CommandAction {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+#[serde(from = "CoreAgentMessageModeration")]
 pub struct AgentMessageModeration {
     pub moderated: bool,
     pub display: Option<AgentMessageDisplay>,
@@ -163,30 +164,7 @@ impl From<CoreAgentMessageModeration> for AgentMessageModeration {
     fn from(value: CoreAgentMessageModeration) -> Self {
         Self {
             moderated: value.moderated,
-            display: value.display.map(Into::into),
-        }
-    }
-}
-
-/// A presentation instruction for Chat to apply to this answer when recovering history.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct AgentMessageDisplay {
-    /// Unknown actions must be left for the producing client to handle.
-    pub action: String,
-    pub block_type: Option<String>,
-    pub cyber_trusted_access: Option<bool>,
-    pub check_trusted_contacts: Option<bool>,
-}
-
-impl From<CoreAgentMessageDisplay> for AgentMessageDisplay {
-    fn from(value: CoreAgentMessageDisplay) -> Self {
-        Self {
-            action: value.action,
-            block_type: value.block_type,
-            cyber_trusted_access: value.cyber_trusted_access,
-            check_trusted_contacts: value.check_trusted_contacts,
+            display: value.display,
         }
     }
 }
@@ -444,6 +422,8 @@ pub enum ThreadItemPayload {
     McpToolCall {
         id: String,
         server: String,
+        /// Registration scope, not necessarily the server's execution environment.
+        environment_id: Option<String>,
         tool: String,
         status: McpToolCallStatus,
         arguments: JsonValue,
@@ -1125,6 +1105,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 input_images: Vec::new(),
                 imagegen_request_id: None,
                 generation_id: None,
+                image_metadata: Default::default(),
             }),
             CoreTurnItem::EnteredReviewMode(review) => Self::EnteredReviewMode {
                 id: review.id,
@@ -1151,6 +1132,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 Self::McpToolCall {
                     id: mcp.id,
                     server: mcp.server,
+                    environment_id: mcp.environment_id,
                     tool: mcp.tool,
                     status: McpToolCallStatus::from(mcp.status),
                     arguments: mcp.arguments,

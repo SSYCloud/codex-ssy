@@ -118,7 +118,7 @@ macro_rules! define_keymap_actions {
 define_keymap_actions! {
     global "Global" {
         change_host [MultiBackend] => "Change where a new conversation runs.",
-        focus_main_composer [Workspace] => "Focus the main conversation composer.",
+        focus_main_composer [Workspace] => "Focus the main conversation composer. A matching Agents binding takes priority in Command Center.",
         focus_sidebar_tabs [Workspace] => "Open the sidebar tab chooser.",
         focus_sidebar_content [Workspace] => "Focus the side conversation, or hide it when already focused.",
         hide_pane [Workspace] => "Hide the focused sidebar pane.",
@@ -134,7 +134,7 @@ define_keymap_actions! {
         move_divider_left [Workspace] => "Move the divider left when the side pane has focus.",
         move_divider_right [Workspace] => "Move the divider right when the side pane has focus.",
         toggle_pane_zoom [Workspace] => "Zoom or restore the focused pane.",
-        open_agents => "Open the agent command center.",
+        open_agents => "Open and focus Command Center. A matching Agents binding takes priority there.",
         open_transcript => "Open the transcript overlay.",
         find_transcript => "Find text in the full transcript.",
         // Keep the new warnings action out of shared-config writes until older strict readers
@@ -168,6 +168,8 @@ define_keymap_actions! {
         toggle_shortcuts => "Show or hide the composer shortcut overlay.",
         history_search_previous => "Open history search or move to the previous match.",
         history_search_next => "Move to the next history search match.",
+        undo => "Undo the last composer edit.",
+        redo => "Redo the last composer edit.",
     }
     editor "Editor" {
         insert_newline => "Insert a newline in the editor.",
@@ -277,6 +279,7 @@ define_keymap_actions! {
         close => "Close the pager overlay.",
         close_transcript => "Close the transcript overlay.",
         find => "Find text in a transcript pager.",
+        mark_markdown => "Mark Markdown blocks in transcript selection mode.",
     }
     list "List" {
         move_up => "Move list selection up.",
@@ -291,6 +294,8 @@ define_keymap_actions! {
         cancel => "Cancel and close selection views.",
     }
     agents "Agents" {
+        next_group => "Select the first task in the next group.",
+        previous_group => "Select the first task in the previous group.",
         resume => "Open the session resume picker.",
         search => "Search the available agent tasks.",
         new_task => "Open a new session in the selected checkout.",
@@ -320,7 +325,7 @@ define_keymap_actions! {
 /// This is intentionally presentation-only: the returned string must never be
 /// parsed back into an action name, because underscores and casing are part of
 /// the stable config contract.
-pub(super) fn action_label(action: &str) -> String {
+pub(crate) fn action_label(action: &str) -> String {
     if action == "change_host" {
         return "Change Where to Run".to_string();
     }

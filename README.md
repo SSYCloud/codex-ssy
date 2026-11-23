@@ -14,6 +14,10 @@ If you want Codex in your code editor (VS Code, Cursor, Windsurf), <a href="http
 
 ## Quickstart
 
+```shell
+CODEX_REPO_ROOT=$PWD python3 scripts/build_codex_package.py --cargo-profile release
+```
+
 ### Installing and running Codex CLI
 
 ```shell

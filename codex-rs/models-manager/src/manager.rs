@@ -28,6 +28,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::MutexGuard;
@@ -40,6 +41,11 @@ use tracing::info;
 
 const MODEL_CACHE_FILE: &str = "models_cache.json";
 const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(300);
+
+// The embedded catalog cannot change during this process. Preserve the existing empty fallback
+// on parse failure, and share the parsed data until a caller needs an owned catalog to mutate.
+static BUNDLED_MODELS: LazyLock<Vec<ModelInfo>> =
+    LazyLock::new(|| load_remote_models_from_file().unwrap_or_default());
 
 /// Remote endpoint used by the OpenAI-compatible model manager.
 ///
@@ -62,6 +68,11 @@ pub trait ModelsEndpointClient: fmt::Debug + Send + Sync {
     /// Return `None` when identity is unavailable; cached catalog reuse is then disabled.
     fn identity(&self) -> Option<String>;
 
+    /// Whether auth must be resolved before checking catalog identity.
+    fn auth_requires_resolution(&self) -> bool {
+        true
+    }
+
     /// Returns whether this provider can authenticate command-scoped requests.
     fn has_command_auth(&self) -> bool;
 
@@ -77,6 +88,16 @@ pub trait ModelsEndpointClient: fmt::Debug + Send + Sync {
     /// This takes precedence over any unrelated first-party login used by the picker.
     fn has_provider_api_key(&self) -> bool {
         false
+    }
+
+    /// Whether this custom provider can serve a Codex catalog using its gateway credentials.
+    fn supports_gateway_catalog(&self) -> bool {
+        false
+    }
+
+    /// Determines whether this provider uses API key auth to fetch the model catalog.
+    fn uses_api_key_auth(&self, login: Option<AuthMode>) -> bool {
+        self.has_provider_api_key() || login == Some(AuthMode::ApiKey)
     }
 
     /// Fetches the latest remote model catalog and optional ETag.
@@ -147,6 +168,12 @@ pub struct RefreshedModelCatalog {
 
 /// Coordinates model discovery plus cached metadata on disk.
 pub trait ModelsManager: fmt::Debug + Send + Sync {
+    /// Whether to schedule initialization, without waiting on the catalog lock or auth.
+    /// Return true when readiness is unknown or credentials must be resolved first.
+    fn needs_initialization(&self) -> bool {
+        true
+    }
+
     /// Initialize a newly selected catalog without replacing an already-loaded snapshot.
     /// Stateful managers must check readiness for their current provider and credentials;
     /// a successful empty catalog is initialized too. Static catalogs need no work.
@@ -342,9 +369,9 @@ enum CatalogSource {
 }
 
 impl CatalogSource {
-    fn fallback_models(&self) -> Option<Vec<ModelInfo>> {
+    fn fallback_models(&self) -> Option<&'static [ModelInfo]> {
         match self {
-            Self::Default => Some(load_remote_models_from_file().unwrap_or_default()),
+            Self::Default => Some(BUNDLED_MODELS.as_slice()),
             Self::ExplicitProvider(_) => None,
         }
     }
@@ -362,6 +389,7 @@ impl CatalogSource {
 pub struct ModelCatalogSettings {
     cache: Option<Arc<dyn ModelsCache>>,
     pub api_key_model_discovery_default: bool,
+    pub skip_bundled_seed: bool,
     // Before the host publishes a live change, each thread uses its configured default.
     live_discovery: Arc<std::sync::Mutex<Option<bool>>>,
 }
@@ -471,7 +499,11 @@ impl OpenAiModelsManager {
                 etag: None,
                 client_version: Some(crate::client_version_to_whole()),
                 identity: endpoint_client.identity(),
-                models: load_remote_models_from_file().unwrap_or_default(),
+                models: if settings.skip_bundled_seed {
+                    Vec::new()
+                } else {
+                    BUNDLED_MODELS.to_vec()
+                },
             })),
             settings,
             endpoint_client,
@@ -505,6 +537,19 @@ impl StaticModelsManager {
 }
 
 impl ModelsManager for OpenAiModelsManager {
+    fn needs_initialization(&self) -> bool {
+        if self.endpoint_client.auth_requires_resolution() {
+            return true;
+        }
+        if self.api_key_discovery_disabled() {
+            return false;
+        }
+        !self
+            .remote_models
+            .try_read()
+            .is_ok_and(|catalog| self.catalog_is_initialized(&catalog))
+    }
+
     fn ensure_initialized(
         &self,
         http_client_factory: HttpClientFactory,
@@ -720,7 +765,7 @@ impl OpenAiModelsManager {
         {
             SelectedCatalog::CurrentSnapshot(Cow::Borrowed(&entry.models))
         } else {
-            SelectedCatalog::Fallback(Cow::Owned(
+            SelectedCatalog::Fallback(Cow::Borrowed(
                 self.catalog_source.fallback_models().unwrap_or_default(),
             ))
         }
@@ -936,15 +981,16 @@ impl OpenAiModelsManager {
     }
 
     fn uses_api_key_auth(&self) -> bool {
-        self.endpoint_client.has_provider_api_key()
-            || self
-                .auth_manager
+        self.endpoint_client.uses_api_key_auth(
+            self.auth_manager
                 .as_ref()
-                .is_some_and(|auth_manager| auth_manager.auth_mode() == Some(AuthMode::ApiKey))
+                .and_then(|manager| manager.auth_mode()),
+        )
     }
 
     async fn should_refresh_models(&self) -> bool {
-        self.endpoint_client.uses_codex_backend().await
+        self.endpoint_client.supports_gateway_catalog()
+            || self.endpoint_client.uses_codex_backend().await
             || self.endpoint_client.has_command_auth()
             || self.supports_api_key_discovery()
     }
@@ -975,7 +1021,8 @@ impl OpenAiModelsManager {
                         mode.has_chatgpt_account() || mode.has_shengsuanyun_account()
                     })
                 }));
-        if !remote_only && let Some(mut models) = self.catalog_source.fallback_models() {
+        if !remote_only && let Some(models) = self.catalog_source.fallback_models() {
+            let mut models = models.to_vec();
             for model in std::mem::take(&mut entry.models) {
                 if let Some(index) = models
                     .iter()
@@ -1048,6 +1095,10 @@ impl OpenAiModelsManager {
 }
 
 impl ModelsManager for StaticModelsManager {
+    fn needs_initialization(&self) -> bool {
+        false
+    }
+
     fn ensure_initialized(
         &self,
         _http_client_factory: HttpClientFactory,

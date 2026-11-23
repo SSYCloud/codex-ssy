@@ -3,7 +3,9 @@
 use super::*;
 use crate::app::backend_sessions::InitialBackendSessions;
 use crate::app::startup::prepare_fresh_startup_config;
+use crate::app::startup::startup_config_cwd;
 use crate::app::startup::startup_model;
+use crate::app::startup::statusline_enabled;
 use crate::app::startup_bootstrap::bootstrap_server_owned_start;
 use pretty_assertions::assert_eq;
 
@@ -24,10 +26,11 @@ pub(super) async fn run_startup_for_test(
     selection: SessionSelection,
     app_server_target: AppServerTarget,
 ) -> Result<AppExitInfo> {
-    App::run(
+    crate::boxed_future!(App::run(
         tui,
         initial_backends,
         config.clone(),
+        Default::default(),
         config.cwd.to_path_buf(),
         backend_selection::BackendPreferenceContext::new(
             &config,
@@ -58,7 +61,7 @@ pub(super) async fn run_startup_for_test(
         crate::startup_draft::tests::quiet_startup_test_pump(),
         /*managed_worktree*/ None,
         /*daemon_cli_executable*/ None,
-    )
+    ))
     .await
 }
 
@@ -122,6 +125,13 @@ async fn agents_overview_startup_restores_saved_grouping() -> Result<()> {
     insta::assert_snapshot!(grouping_header, @"Agent command center  Group: Status  g");
     proxy.abort();
     Ok(())
+}
+
+fn layered_config_read_count(requests: &RecordedRequests) -> usize {
+    recorded_params(requests, "config/read")
+        .iter()
+        .filter(|params| params["includeLayers"] == true)
+        .count()
 }
 
 #[tokio::test]
@@ -220,7 +230,7 @@ async fn cli_fork_omits_implicit_model_and_effort() -> Result<()> {
     assert_eq!(fork[0]["model"], serde_json::Value::Null);
     assert!(fork[0]["config"].get("model_reasoning_effort").is_none());
     assert_eq!(fork[0]["serviceTier"], serde_json::Value::Null);
-    assert!(recorded_params(&requests, "config/read").is_empty());
+    assert_eq!(layered_config_read_count(&requests), 0);
     drop(run);
     proxy.abort();
     Ok(())
@@ -453,15 +463,21 @@ requires_openai_auth = false
         if !server_owned {
             server.bootstrap(&config).await?;
         }
+        let defaults = crate::config_update::read_effective_config_with_layers(
+            &server.request_handle(),
+            startup_config_cwd(&config, &server, &target, /*resumed_cwd*/ None)
+                .display()
+                .to_string(),
+        )
+        .await?;
         prepare_fresh_startup_config(
             &mut config,
             &server,
-            &target,
+            &defaults,
             &cli_kv_overrides,
             &harness_overrides,
             &EnvironmentManager::default_for_tests(),
-        )
-        .await?;
+        );
         if server_owned {
             bootstrap_server_owned_start(
                 &mut server,
@@ -620,7 +636,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         )?;
         std::fs::write(
             server_home.path().join("config.toml"),
-            "model_reasoning_effort = \"high\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_summary = \"concise\"\n",
+            "model_reasoning_effort = \"high\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_summary = \"concise\"\n[model_providers.server-only]\nname = \"OpenAI\"\nwire_api = \"responses\"\n",
         )?;
         let mut config = ConfigBuilder::default()
             .codex_home(client_home.path().to_path_buf())
@@ -664,21 +680,43 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         } else {
             AppServerTarget::Embedded
         };
+        if remote {
+            assert_eq!(
+                startup_config_cwd(&config, &server, &target, Some(destination.path())),
+                if override_cwd {
+                    launch_cwd.path()
+                } else {
+                    destination.path()
+                },
+            );
+        }
         let bootstrap = server.bootstrap(&config).await?;
         assert_eq!(
             bootstrap.default_model.as_deref(),
             Some("stale-client-model")
         );
+        let defaults = crate::config_update::read_effective_config_with_layers(
+            &server.request_handle(),
+            startup_config_cwd(&config, &server, &target, /*resumed_cwd*/ None)
+                .display()
+                .to_string(),
+        )
+        .await?;
+        assert!(!statusline_enabled(&defaults.config));
         let defaults_read = prepare_fresh_startup_config(
             &mut config,
             &server,
-            &target,
+            &defaults,
             &[],
             &ConfigOverrides::default(),
             &EnvironmentManager::default_for_tests(),
-        )
-        .await?;
+        );
         assert!(!defaults_read.prompt_windows_sandbox);
+        assert_eq!(
+            config.model_reasoning_summary,
+            Some(codex_protocol::config_types::ReasoningSummary::Concise)
+        );
+        assert!(config.model_providers["server-only"].is_openai());
         assert_eq!(config.model, None);
         let selected_model =
             startup_model(&config, &bootstrap, /*server_defaults_read*/ true)?;
@@ -694,15 +732,13 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         )
         .await?;
         assert_eq!(started.session.model, selected_model);
+        let cwd = started.session.cwd.to_path_buf();
         assert!(
             !started
                 .session
                 .permission_profile
                 .file_system_sandbox_policy()
-                .can_write_local_path_with_cwd(
-                    started.session.cwd.as_path(),
-                    started.session.cwd.as_path()
-                )
+                .can_write_local_path_with_cwd(&cwd, &cwd)
         );
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), if remote { 1 } else { 2 });
@@ -722,10 +758,11 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         if !remote {
             let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80)
                 .replace(&destination.path().display().to_string(), "<PROJECT>");
-            insta::assert_snapshot!(rendered, @r"
+            insta::assert_snapshot!(rendered, @"
             › Ask Codex to do anything
 
-              GPT-6.1-Sol high · <PROJECT>
+              GPT-6.2-Sol high · <PROJECT>
+              ? for shortcuts
             ");
         }
         let expected_cwd = if override_cwd {
@@ -750,8 +787,12 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
     Ok(())
 }
 
-#[tokio::test]
-async fn fresh_startup_observes_config_edits_after_directory_trust() -> Result<()> {
+#[test]
+fn fresh_startup_observes_config_edits_after_directory_trust() -> Result<()> {
+    run_embedded_tui_scenario("tui-startup-after-trust", startup_after_directory_trust)
+}
+
+async fn startup_after_directory_trust() -> Result<()> {
     let home = tempdir()?;
     let destination = tempdir()?;
     std::fs::create_dir(destination.path().join(".git"))?;
@@ -786,7 +827,7 @@ async fn fresh_startup_observes_config_edits_after_directory_trust() -> Result<(
     )
     .await?;
     let bootstrap = server.bootstrap(&config).await?;
-    let reads_before = recorded_params(&requests, "config/read").len();
+    let reads_before = layered_config_read_count(&requests);
     let trust = crate::config_update::read_remote_project_trust(
         server.request_handle(),
         config.cwd.as_path(),
@@ -802,7 +843,7 @@ async fn fresh_startup_observes_config_edits_after_directory_trust() -> Result<(
         (
             starts.len(),
             &starts[0]["serviceTier"],
-            recorded_params(&requests, "config/read").len() - reads_before,
+            layered_config_read_count(&requests) - reads_before,
         ),
         (1, &serde_json::json!("flex"), 2),
     );
@@ -810,8 +851,12 @@ async fn fresh_startup_observes_config_edits_after_directory_trust() -> Result<(
     Ok(())
 }
 
-#[tokio::test]
-async fn startup_reads_server_defaults_before_starting_thread() -> Result<()> {
+#[test]
+fn startup_reads_server_defaults_before_starting_thread() -> Result<()> {
+    run_embedded_tui_scenario("tui-startup-defaults", startup_with_server_defaults)
+}
+
+async fn startup_with_server_defaults() -> Result<()> {
     let client_home = tempdir()?;
     let server_home = tempdir()?;
     let projectless_cwd = tempdir()?;

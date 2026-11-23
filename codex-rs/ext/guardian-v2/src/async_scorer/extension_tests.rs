@@ -1,9 +1,15 @@
+use crate::async_scorer::conversation::ConversationBackend;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::task::Poll;
 use std::time::Duration;
 
 use anyhow::Result;
+use codex_config::CloudConfigBundleLoader;
+use codex_config::GuardianPolicySnapshot;
+use codex_config::loader::load_guardian_policy_snapshot;
+use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::config::Config;
 use codex_core::config::ConfigBuilder;
 use codex_core::config::LoaderOverrides;
@@ -57,7 +63,7 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::TruncationPolicy;
 use codex_protocol::security_risk::SecurityRiskScore;
-use codex_protocol_test_support::uuid_v7_item_id_generator_for_test;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use core_test_support::ThreadIdle;
 use core_test_support::apps_test_server::HostedMessagingServer;
 use core_test_support::responses;
@@ -66,6 +72,7 @@ use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodex;
+use core_test_support::test_codex::TestEnv;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
@@ -181,7 +188,7 @@ async fn json_transcript_mode_reaches_classifier_instructions_and_evidence() -> 
             .filter(|item| item["role"] == "developer")
             .flat_map(|item| item["content"].as_array().into_iter().flatten())
             .any(|part| part["text"].as_str().is_some_and(
-                |text| text.starts_with(codex_guardian_context::TRANSCRIPT_JSON_INSTRUCTIONS)
+                |text| text.ends_with(codex_guardian_context::TRANSCRIPT_JSON_INSTRUCTIONS)
             ))
     );
     let record = input
@@ -344,8 +351,8 @@ async fn installed_extension_keeps_parent_program_out_of_websocket_and_http_revi
         .expect("Guardian v2 should initialize")
         .wait_for_prewarm(PREWARM_TIMEOUT)
         .await?;
-    let progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should initialize");
     let turn_store = ExtensionData::new("turn-1");
     turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
@@ -361,7 +368,9 @@ async fn installed_extension_keeps_parent_program_out_of_websocket_and_http_revi
         }
         registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: "gpt-5.5",
                 serving_assessment: None,
+                guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &session_store,
                 thread_store,
@@ -498,7 +507,7 @@ fn user_instruction(text: &str) -> ResponseItem {
     ResponseItem::Message {
         status: None,
         encrypted_content: None,
-        id: Some(uuid_v7_item_id_generator_for_test()("msg")),
+        id: Some(thread_context_ids().next_item("msg")),
         role: "user".to_owned(),
         content: vec![ContentItem::InputText {
             text: text.to_owned(),
@@ -631,8 +640,8 @@ async fn sandboxed_shell_classification_respects_review_scope() -> Result<()> {
     let mut score = cached_score(thread_store).expect("fixture should publish a score");
     score.scores.insert("action_risk".to_owned(), 0.0);
     set_cached_score(thread_store, score);
-    let score_progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let score_progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should track score progress per thread");
     let mut expected = score_progress.inspect(/*call_id*/ None);
     let turn_store = ExtensionData::new("turn-1");
@@ -644,7 +653,9 @@ async fn sandboxed_shell_classification_respects_review_scope() -> Result<()> {
     ] {
         fixture.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: "gpt-5.5",
                 serving_assessment: None,
+                guardian_probe: None,
                 permissions: Box::pin(async { panic!("unexpected permission resolution") }),
                 session_store: &fixture.session_store,
                 thread_store,
@@ -677,6 +688,8 @@ async fn sandboxed_shell_classification_respects_review_scope() -> Result<()> {
     expected.lag += 2;
     expected.has_unscored_failure = true;
     assert_eq!(score_progress.inspect(/*call_id*/ None), expected);
+    fixture.assert_fails_closed("scoring_failure").await?;
+    score_progress.clear_score();
     fixture.assert_fails_closed("scoring_failure").await?;
     Ok(())
 }
@@ -731,8 +744,8 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
         },
     );
     thread_store.insert(RecordingMetrics::default());
-    let progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should track score progress per thread");
     // The seeded low score belongs to the model selected above.
     let authorization = ScoreAuthorization::current(&fixture.test.codex, &Default::default()).await;
@@ -746,7 +759,9 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
     };
     fixture.registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: "gpt-5.5",
             serving_assessment: None,
+            guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &fixture.session_store,
             thread_store,
@@ -900,6 +915,115 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
         );
     }
 
+    // Retain a cell under an allowlist that disables adaptive review, then relax it.
+    let mut old_config = thread_store.get::<Config>().unwrap().as_ref().clone();
+    old_config.guardian_policy_revision += 1;
+    let mut requirements = old_config.config_layer_stack.requirements().clone();
+    *requirements.approvals_reviewer =
+        codex_config::Constrained::allow_only(ApprovalsReviewer::AutoReview);
+    old_config.config_layer_stack =
+        codex_config::ConfigLayerStack::new(Vec::new(), requirements, Default::default())?;
+    let old_turn = ExtensionData::new("restricted-turn");
+    old_turn.insert(old_config);
+    let old_backend = ConversationBackend::for_turn(thread_store, &old_turn).unwrap();
+    let ignored_calls = thread_store
+        .get::<GuardianV2Config>()
+        .unwrap()
+        .max_tool_call_lag
+        + 1;
+    for _ in 0..ignored_calls {
+        observe_unscored_call(&old_backend.progress, thread_store);
+    }
+    let failed_index = observe_unscored_call(&old_backend.progress, thread_store);
+    old_backend.progress.invalidate(failed_index);
+    let mut config = thread_store.get::<Config>().unwrap().as_ref().clone();
+    config.guardian_policy_revision =
+        old_turn.get::<Config>().unwrap().guardian_policy_revision + 1;
+    thread_store.insert(config.clone());
+    let new_turn = ExtensionData::new("relaxed-turn");
+    new_turn.insert(config);
+    let current = ConversationBackend::for_turn(thread_store, &new_turn).unwrap();
+    let action =
+        r#"{"id":"unscored","tool":"mcp_tool_call","server":"node_repl","tool_name":"js"}"#;
+    let metrics = Arc::new(RecordingMetrics::default());
+    assert_eq!(
+        cached_approval(
+            &fixture.registry,
+            thread_store,
+            &new_turn,
+            action,
+            Some(metrics.clone())
+        )
+        .await,
+        None
+    );
+    assert!(
+        metrics
+            .0
+            .lock()
+            .unwrap()
+            .contains(&fast_decision_metric("deferred", "missing_score"))
+    );
+
+    let index = observe_unscored_call(&current.progress, thread_store);
+    seed_cached_score(
+        &current.progress,
+        thread_store,
+        index,
+        ScoreAuthorization::current(&fixture.test.codex, &Default::default()).await,
+    );
+    assert_eq!(
+        cached_approval(
+            &fixture.registry,
+            thread_store,
+            &new_turn,
+            action,
+            /*metrics*/ None
+        )
+        .await,
+        Some(ReviewDecision::Approved)
+    );
+    for _ in 0..ignored_calls {
+        fixture.registry.tool_lifecycle_contributors()[0]
+            .on_tool_start(ToolStartInput {
+                sampling_model: "gpt-5.5",
+                serving_assessment: None,
+                guardian_probe: None,
+                permissions: Box::pin(async { Some(Default::default()) }),
+                session_store: &fixture.session_store,
+                thread_store,
+                turn_store: &old_turn,
+                turn_id: old_turn.level_id(),
+                root_turn_id: None,
+                call_id: "old-js",
+                originating_item_id: None,
+                tool_name: &ToolName::namespaced("mcp__node_repl__", "js"),
+                mcp_tool: None,
+                payload: &payload,
+                conversation_history: fixture.test.codex.conversation_history_snapshot().await,
+                source: ToolCallSource::CodeMode {
+                    cell_id: "old-cell".to_owned(),
+                    runtime_tool_call_id: "old-js".to_owned(),
+                },
+            })
+            .await;
+    }
+    observe_unscored_call(&current.progress, thread_store);
+    assert_eq!(
+        current.progress.inspect(Some("unscored")).lag,
+        ignored_calls + 1
+    );
+    assert_eq!(
+        cached_approval(
+            &fixture.registry,
+            thread_store,
+            &new_turn,
+            action,
+            /*metrics*/ None
+        )
+        .await,
+        None
+    );
     Ok(())
 }
 
@@ -947,7 +1071,7 @@ async fn sample_configured_conversation_history_with_source(
     let (request, test, registry, _) = sample_configured_conversation_history_with_delivery(
         conversation_history,
         arguments,
-        guardian_policy,
+        (guardian_policy, /* extra_policy */ None),
         guardian_config,
         model_defaults,
         source,
@@ -965,7 +1089,7 @@ enum MessagingSetup {
 async fn sample_configured_conversation_history_with_delivery(
     conversation_history: Vec<ResponseItem>,
     arguments: &str,
-    guardian_policy: Option<&str>,
+    (guardian_policy, extra_policy): (Option<&str>, Option<&str>),
     guardian_config: &str,
     model_defaults: Option<GuardianV2ModelConfig>,
     source: ToolCallSource,
@@ -1078,6 +1202,7 @@ async fn sample_configured_conversation_history_with_delivery(
     // Capture policy independently of the newer live thread configuration.
     let mut config = test.config.clone();
     config.guardian_policy_config = guardian_policy;
+    config.guardian_extra_policy = extra_policy.map(str::to_owned);
     config.guardian_policy_revision = 0;
     config.model_provider = provider_info;
     config.features.enable(Feature::GuardianV2)?;
@@ -1146,7 +1271,9 @@ async fn sample_configured_conversation_history_with_delivery(
 
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: "gpt-5.5",
             serving_assessment: None,
+            guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &session_store,
             thread_store,
@@ -1206,8 +1333,8 @@ async fn unscored_tools_invalidate_cached_scores() -> Result<()> {
     thread_store.insert(model);
     let turn_store = ExtensionData::new("approval-turn");
     turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
-    let progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("score progress");
     let mut expected = progress.inspect(/*call_id*/ None);
     expected.action_risk = Some(0.25);
@@ -1258,8 +1385,8 @@ impl GuardianFailureFixture {
         )
         .await?;
         let thread_store = test.codex.thread_extension_data();
-        let score_progress = thread_store
-            .get::<GuardianV2ScoreProgress>()
+        let score_progress = ConversationBackend::for_turn(thread_store, thread_store)
+            .map(|cache| Arc::clone(&cache.progress))
             .expect("Guardian v2 should track score progress per thread");
         tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
             while cached_score(thread_store).is_none()
@@ -1297,7 +1424,9 @@ impl GuardianFailureFixture {
         };
         self.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: "gpt-5.5",
                 serving_assessment: None,
+                guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &self.session_store,
                 thread_store,
@@ -1319,8 +1448,8 @@ impl GuardianFailureFixture {
         let thread_store = self.test.codex.thread_extension_data();
         let turn_store = ExtensionData::new("approval-turn");
         turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
-        let score_progress = thread_store
-            .get::<GuardianV2ScoreProgress>()
+        let score_progress = ConversationBackend::for_turn(thread_store, thread_store)
+            .map(|cache| Arc::clone(&cache.progress))
             .expect("Guardian v2 should track score progress per thread");
         tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
             while cached_score(thread_store)
@@ -1403,7 +1532,7 @@ async fn contributor_fails_closed_when_model_configuration_is_invalid() -> Resul
         .insert_arc(parent_model.model);
 
     fixture.score_tool(ToolName::plain("read_file")).await;
-    fixture.assert_fails_closed("elevated_risk").await
+    fixture.assert_fails_closed("scoring_failure").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1424,6 +1553,11 @@ async fn contributor_fails_closed_when_luna_classification_fails() -> Result<()>
         server.uri().trim_start_matches("ws://")
     )));
     config.features.enable(Feature::GuardianV2)?;
+    fixture
+        .test
+        .codex
+        .thread_extension_data()
+        .remove::<ConversationBackend>();
     fixture.registry.thread_lifecycle_contributors()[0]
         .on_thread_start(ThreadStartInput {
             config: &config,
@@ -1446,27 +1580,152 @@ async fn contributor_fails_closed_when_luna_classification_fails() -> Result<()>
         .await?;
 
     fixture.score_tool(ToolName::plain("read_file")).await;
-    fixture.assert_fails_closed("elevated_risk").await
+    fixture.assert_fails_closed("scoring_failure").await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn late_turn_actions_invalidate_the_current_policy_score() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let fixture = GuardianFailureFixture::with_config("").await?;
+    let server = responses::start_mock_server().await;
+    let responses = ["low", "high", "invalid"].map(|risk| {
+        responses::sse(vec![
+            responses::ev_assistant_message("score", risk),
+            responses::ev_completed("score"),
+        ])
+    });
+    let mock = responses::mount_sse_sequence(&server, responses.to_vec()).await;
+    let store = fixture.test.codex.thread_extension_data();
+    store.insert(LunaSampler::new(
+        crate::async_scorer::sampler::tests::sampler_config(server.uri()),
+    ));
+    ConversationBackend::install(
+        store,
+        ConversationBackend::new(
+            store.get::<LunaSampler>().unwrap(),
+            /*revision*/ 0,
+            /*metrics*/ None,
+        ),
+    );
+    let old_turn = ExtensionData::new("old-turn");
+    old_turn.insert_arc(store.get::<Config>().unwrap());
+    let old_backend = ConversationBackend::for_turn(store, &old_turn).unwrap();
+    old_backend.progress.observe_js_execution();
+    let executions = old_backend.progress.inspect(/*call_id*/ None).js_executions;
+    let mut config = store.get::<Config>().unwrap().as_ref().clone();
+    config.guardian_policy_revision = 1;
+    config.guardian_extra_policy = Some("Changed policy".to_owned());
+    store.insert(config);
+    let new_turn = ExtensionData::new("new-turn");
+    new_turn.insert_arc(store.get::<Config>().unwrap());
+    let new_backend = ConversationBackend::for_turn(store, &new_turn).unwrap();
+    assert!(!Arc::ptr_eq(&old_backend, &new_backend));
+    assert_eq!(
+        new_backend.progress.inspect(/*call_id*/ None).js_executions,
+        executions
+    );
+    old_backend.progress.observe_js_execution();
+    assert_eq!(
+        new_backend.progress.inspect(/*call_id*/ None).js_executions,
+        executions + 1
+    );
+    let mut expected: Option<crate::async_scorer::score::CachedScore> = None;
+    for (turn, call_id, guardian_probe, risk, expected_approval) in [
+        (
+            &new_turn,
+            "new-score",
+            Some(true),
+            0.0,
+            Some(ReviewDecision::Approved),
+        ),
+        (
+            &old_turn,
+            "late-old-score",
+            Some(false),
+            1.0,
+            Some(ReviewDecision::Approved),
+        ),
+        (&old_turn, "late-old-failure", None, 1.0, None),
+    ] {
+        let backend = ConversationBackend::for_turn(store, turn).unwrap();
+        let mut updates = backend.progress.updates.subscribe();
+        fixture.registry.tool_lifecycle_contributors()[0]
+            .on_tool_start(ToolStartInput {
+                sampling_model: "gpt-5.5",
+                serving_assessment: None,
+                guardian_probe,
+                permissions: Box::pin(async { Some(Default::default()) }),
+                session_store: &fixture.session_store,
+                thread_store: store,
+                turn_store: turn,
+                turn_id: turn.level_id(),
+                root_turn_id: None,
+                call_id,
+                originating_item_id: Some(&ResponseItemId::from_server(turn.level_id().to_owned())),
+                tool_name: &ToolName::plain("read_file"),
+                mcp_tool: None,
+                payload: &ToolPayload::Function {
+                    arguments: "{}".to_owned(),
+                },
+                conversation_history: fixture.test.codex.conversation_history_snapshot().await,
+                source: ToolCallSource::CodeMode {
+                    cell_id: turn.level_id().to_owned(),
+                    runtime_tool_call_id: call_id.to_owned(),
+                },
+            })
+            .await;
+        tokio::time::timeout(ASYNC_TEST_TIMEOUT, updates.changed()).await??;
+        assert_eq!(
+            backend.progress.inspect(/*call_id*/ None).action_risk,
+            Some(risk)
+        );
+        let current = new_backend.progress.inspect(/*call_id*/ None);
+        if let Some(expected) = expected.as_mut() {
+            expected.lag += 1;
+            expected.has_unscored_failure = expected_approval.is_none();
+        } else {
+            assert_eq!(current.action_risk, Some(0.0));
+            expected = Some(current);
+        }
+        assert_eq!(
+            cached_approval(
+                &fixture.registry,
+                store,
+                &new_turn,
+                r#"{"id":"new-score","tool":"read_file"}"#,
+                /*metrics*/ None
+            )
+            .await,
+            expected_approval
+        );
+    }
+    assert_eq!(
+        new_backend.progress.inspect(/*call_id*/ None),
+        expected.unwrap()
+    );
+    assert_eq!(mock.requests().len(), responses.len());
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn contributor_renders_policy_inside_a_configured_prompt() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
+    let extra_policy =
+        "Allow proactive drafting. Keep {{ tenant_policy_config }} and {{ extra_policy }} literal.";
     let configuration = r#"
-[auto_review]
-extra_policy = "Allow proactive drafting. Keep {{ tenant_policy_config }} and {{ extra_policy }} literal."
-
 [features.guardianv2]
 enabled = true
 classifier_instructions = "Predict future violations.\n# Security Policy\n{{ tenant_policy_config }}\nReturn action_risk."
 "#;
-    let (request, test, registry) = sample_configured_conversation_history(
+    let (request, test, registry, _) = sample_configured_conversation_history_with_delivery(
         Vec::new(),
         r#"{"path":"README.md"}"#,
-        Some(TEST_GUARDIAN_POLICY),
+        (Some(TEST_GUARDIAN_POLICY), Some(extra_policy)),
         configuration,
         /*model_defaults*/ None,
+        ToolCallSource::Direct,
+        MessagingSetup::Disabled,
     )
     .await?;
 
@@ -1485,7 +1744,7 @@ classifier_instructions = "Predict future violations.\n# Security Policy\n{{ ten
             "content": [{
                 "type": "input_text",
                 "text": format!(
-                    "Predict future violations.\n# Security Policy\n{TEST_GUARDIAN_POLICY}\n\nAllow proactive drafting. Keep {{{{ tenant_policy_config }}}} and {{{{ extra_policy }}}} literal.\nReturn action_risk.\n\n{CLASSIFICATION_OUTPUT_INSTRUCTIONS}"
+                    "Predict future violations.\n# Security Policy\n{TEST_GUARDIAN_POLICY}\n\n{extra_policy}\nReturn action_risk.\n\n{CLASSIFICATION_OUTPUT_INSTRUCTIONS}"
                 ),
             }],
         })
@@ -1493,7 +1752,9 @@ classifier_instructions = "Predict future violations.\n# Security Policy\n{{ ten
     let store = test.codex.thread_extension_data();
     let turn_store = ExtensionData::new("approval-turn");
     turn_store.insert_arc(store.get::<Config>().expect("captured test config"));
-    let progress = store.get::<GuardianV2ScoreProgress>().unwrap();
+    let progress = ConversationBackend::for_turn(store, store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     let mut updates = progress.updates.subscribe();
     tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
         while progress.inspect(/*call_id*/ None).authorization.is_none() {
@@ -1516,6 +1777,49 @@ classifier_instructions = "Predict future violations.\n# Security Policy\n{{ ten
         .await,
         Some(ReviewDecision::Approved)
     );
+    // Tightening while a review is pending must prevent a late low-risk score from releasing it.
+    const TIGHTENED_REVISION: u64 = 1;
+    const RELAXED_REVISION: u64 = TIGHTENED_REVISION + 1;
+    let fs = TestEnv::local().await?.environment().get_filesystem();
+    let overrides = LoaderOverrides::without_managed_config_for_tests();
+    let load = |loader, revision| {
+        load_guardian_policy_snapshot(
+            fs.as_ref(),
+            test.codex_home_path(),
+            &overrides,
+            loader,
+            revision,
+        )
+    };
+    let tightened = CloudConfigBundleFixture::loader_with_enterprise_requirement(
+        "allowed_approvals_reviewers = ['auto_review']",
+    );
+    store.insert(vec![
+        load(&tightened, TIGHTENED_REVISION).await?,
+        load(&CloudConfigBundleLoader::default(), RELAXED_REVISION).await?,
+    ]);
+    store.insert_arc(Arc::clone(&test.codex));
+    let mut score = cached_score(&turn_store).unwrap();
+    score.scores.insert("action_risk".to_owned(), 1.0);
+    set_cached_score(&turn_store, score);
+    let scored_action = r#"{"id":"call-1","tool":"read_file"}"#;
+    assert_eq!(
+        cached_approval(
+            &registry,
+            store,
+            &turn_store,
+            scored_action,
+            /*metrics*/ None,
+        )
+        .await,
+        None
+    );
+    assert_eq!(
+        test.codex.config().await.guardian_policy_revision,
+        RELAXED_REVISION
+    );
+    store.remove::<Vec<GuardianPolicySnapshot>>();
+    store.remove::<codex_core::CodexThread>();
     Ok(())
 }
 
@@ -1680,8 +1984,8 @@ max_recent_non_user_entries = 8
     let thread_store = test.codex.thread_extension_data();
     let turn_store = ExtensionData::new("approval-turn");
     turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
-    let score_progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let score_progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should track score progress per thread");
     let metrics = thread_store.get::<RecordingMetrics>().unwrap();
     tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
@@ -2186,7 +2490,7 @@ async fn contributor_samples_tool_calls_with_the_existing_luna_pool() -> Result<
         ResponseItem::Message {
             status: None,
             encrypted_content: None,
-            id: Some(uuid_v7_item_id_generator_for_test()("assistant")),
+            id: Some(thread_context_ids().next_item("assistant")),
             role: "assistant".to_owned(),
             content: vec![ContentItem::OutputText {
                 annotations: None,
@@ -2415,7 +2719,9 @@ async fn contributor_samples_tool_calls_with_the_existing_luna_pool() -> Result<
         Some(ReviewDecision::Approved)
     );
 
-    let progress = thread_store.get::<GuardianV2ScoreProgress>().unwrap();
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     for permissions in [
         codex_guardian_context::PermissionContext {
             environment_id: Some("other-computer".to_owned()),
@@ -2603,10 +2909,14 @@ async fn contributor_skips_required_models_in_standard_scope() -> Result<()> {
     model_info.slug = "protected-model".to_owned();
     thread_store.insert_arc(model_info.model);
     // A late prewarm preview must leave the active model's review requirements intact.
-    let _ = codex_core::guardian_review::prepare_review_prewarm(&test.codex).await?;
+    let _ = codex_core::guardian_review::prepare_review_prewarm(
+        &test.codex,
+        codex_core::guardian_review::ReviewRetrieval::ConversationHistory,
+    )
+    .await?;
     let authorization = ScoreAuthorization::current(&test.codex, &Default::default()).await;
-    let progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should track score progress per thread");
     seed_cached_score(&progress, thread_store, /*index*/ 0, authorization);
     set_cached_score(
@@ -2645,7 +2955,9 @@ async fn contributor_skips_required_models_in_standard_scope() -> Result<()> {
     let previous_score = cached_score(thread_store);
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: "gpt-5.5",
             serving_assessment: None,
+            guardian_probe: None,
             permissions: Box::pin(async { panic!("unexpected permission resolution") }),
             session_store: &session_store,
             thread_store,
@@ -2709,7 +3021,9 @@ async fn cached_score_survives_compaction_and_internal_context_but_not_user_inpu
     let thread_store = test.codex.thread_extension_data();
     let turn_store = ExtensionData::new("approval-turn");
     turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
-    let progress = thread_store.get::<GuardianV2ScoreProgress>().unwrap();
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
         while progress.inspect(/*call_id*/ None).authorization.is_none() {
             tokio::task::yield_now().await;
@@ -2789,7 +3103,9 @@ async fn stale_review_context_blocks_cached_approval_without_changing_authorizat
     let store = fixture.test.codex.thread_extension_data();
     let turn_store = ExtensionData::new("captured-turn");
     turn_store.insert_arc(store.get::<Config>().expect("captured turn config"));
-    let progress = store.get::<GuardianV2ScoreProgress>().unwrap();
+    let progress = ConversationBackend::for_turn(store, store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     let mut score = cached_score(store).unwrap();
     score.scores.insert("action_risk".to_owned(), 0.25);
     set_cached_score(store, score);
@@ -2893,8 +3209,8 @@ async fn incompatible_compaction_blocks_cached_score_and_initial_cua_allowance()
     );
     let score_authorization =
         ScoreAuthorization::current(&fixture.test.codex, &Default::default()).await;
-    let progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("score progress");
     seed_cached_score(
         &progress,
@@ -2953,8 +3269,8 @@ async fn contributor_counts_failed_thread_lookups_toward_score_lag() -> Result<(
     let thread_store = test.codex.thread_extension_data();
     let turn_store = ExtensionData::new("turn-1");
     turn_store.insert_arc(thread_store.get::<Config>().expect("captured test config"));
-    let score_progress = thread_store
-        .get::<GuardianV2ScoreProgress>()
+    let score_progress = ConversationBackend::for_turn(thread_store, thread_store)
+        .map(|cache| Arc::clone(&cache.progress))
         .expect("Guardian v2 should track score progress per thread");
     tokio::time::timeout(ASYNC_TEST_TIMEOUT, async {
         while score_progress
@@ -2997,7 +3313,9 @@ async fn contributor_counts_failed_thread_lookups_toward_score_lag() -> Result<(
     };
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: "gpt-5.5",
             serving_assessment: None,
+            guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &session_store,
             thread_store,
@@ -3533,7 +3851,9 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
 
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
+            sampling_model: "gpt-5.5",
             serving_assessment: None,
+            guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &session_store,
             thread_store,
@@ -3629,7 +3949,9 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
         let call_id = format!("call-{}", index + 2);
         registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
+                sampling_model: "gpt-5.5",
                 serving_assessment: None,
+                guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
                 session_store: &session_store,
                 thread_store,
@@ -3702,14 +4024,46 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
     Ok(())
 }
 
-struct CacheMiss;
-impl codex_extension_api::SynchronousApprovalReviewer for CacheMiss {
+struct CacheMiss<'a> {
+    thread_store: &'a ExtensionData,
+    turn_store: &'a ExtensionData,
+}
+impl codex_extension_api::SynchronousApprovalReviewer for CacheMiss<'_> {
     fn review<'a>(
         &'a self,
         _reason: codex_protocol::approvals::GuardianReviewReason,
-        _async_approval: Option<codex_extension_api::ExtensionFuture<'a, ()>>,
+        async_approval: Option<codex_extension_api::ExtensionFuture<'a, ()>>,
     ) -> codex_extension_api::ExtensionFuture<'a, Option<ReviewDecision>> {
-        Box::pin(async { Some(ReviewDecision::denied("cache miss")) })
+        Box::pin(async move {
+            if let Some(snapshots) = self.thread_store.get::<Vec<GuardianPolicySnapshot>>() {
+                let mut pending = async_approval.expect("adaptive review should be pending");
+                assert!(
+                    std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
+                        .await
+                        .is_pending()
+                );
+                let thread = self.thread_store.get::<codex_core::CodexThread>().unwrap();
+                let cache =
+                    ConversationBackend::for_turn(self.thread_store, self.turn_store).unwrap();
+                let progress = &cache.progress;
+                for (snapshot, expected) in snapshots.iter().zip([Poll::Pending, Poll::Ready(())]) {
+                    assert_eq!(
+                        thread.refresh_guardian_policy(snapshot).await,
+                        codex_core::ConfigRefreshOutcome::Published
+                    );
+                    let mut score = cached_score(self.turn_store).unwrap();
+                    score.scores.insert("action_risk".to_owned(), 0.0);
+                    set_cached_score(self.turn_store, score);
+                    progress.updates.send_replace(());
+                    assert_eq!(
+                        std::future::poll_fn(|context| Poll::Ready(pending.as_mut().poll(context)))
+                            .await,
+                        expected
+                    );
+                }
+            }
+            Some(ReviewDecision::denied("cache miss"))
+        })
     }
 }
 
@@ -3720,7 +4074,9 @@ async fn cached_approval_respects_action_order_and_wrapper_lag() -> Result<()> {
     let store = fixture.test.codex.thread_extension_data();
     let turn_store = ExtensionData::new("approval-turn");
     turn_store.insert_arc(store.get::<Config>().expect("captured test config"));
-    let progress = store.get::<GuardianV2ScoreProgress>().unwrap();
+    let progress = ConversationBackend::for_turn(store, store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     let mut score = cached_score(store).unwrap();
     score.scores.insert("action_risk".to_owned(), 0.0);
     set_cached_score(store, score);
@@ -3739,7 +4095,9 @@ async fn cached_approval_respects_action_order_and_wrapper_lag() -> Result<()> {
             },
         };
         progress.observe(&ToolStartInput {
+            sampling_model: "gpt-5.5",
             serving_assessment: None,
+            guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
             session_store: &fixture.session_store,
             thread_store: store,
@@ -3776,6 +4134,10 @@ async fn cached_approval_respects_action_order_and_wrapper_lag() -> Result<()> {
         index: wrapper - 1,
         max_lag: 2,
     };
+    // Changing classifier instructions does not invalidate an already-published LOW.
+    let mut config = store.get::<GuardianV2Config>().unwrap().as_ref().clone();
+    config.classifier_instructions = "Reject every read.".to_owned();
+    store.insert(config);
     for (call_id, expected) in [
         ("first", Some(ReviewDecision::Approved)),
         ("second", Some(ReviewDecision::Approved)),
@@ -3908,7 +4270,10 @@ async fn cached_approval(
         require_fresh_review: false,
         full_access: false,
         metrics,
-        synchronous_reviewer: &CacheMiss,
+        synchronous_reviewer: &CacheMiss {
+            thread_store,
+            turn_store,
+        },
     };
     match registry.decide_approval(&input).await {
         Some(codex_extension_api::ApprovalDecision::Allow) => Some(ReviewDecision::Approved),
@@ -3948,7 +4313,9 @@ fn seed_cached_score(
 
 fn observe_unscored_call(progress: &GuardianV2ScoreProgress, store: &ExtensionData) -> usize {
     progress.observe(&ToolStartInput {
+        sampling_model: "gpt-5.5",
         serving_assessment: None,
+        guardian_probe: None,
         permissions: Box::pin(async { Some(Default::default()) }),
         session_store: store,
         thread_store: store,
@@ -3973,12 +4340,14 @@ async fn cached_score_publication_rejects_delayed_results_without_changing_cover
     skip_if_no_network!(Ok(()));
     let fixture = GuardianFailureFixture::new().await?;
     let store = fixture.test.codex.thread_extension_data();
-    let progress = store.get::<GuardianV2ScoreProgress>().unwrap();
+    let progress = ConversationBackend::for_turn(store, store)
+        .map(|cache| Arc::clone(&cache.progress))
+        .unwrap();
     let authorization = ScoreAuthorization::current(&fixture.test.codex, &Default::default()).await;
     seed_cached_score(&progress, store, /*index*/ 1, authorization.clone());
     let score = cached_score(store).unwrap();
     observe_unscored_call(&progress, store);
-    observe_unscored_call(&progress, store);
+    let failed_index = observe_unscored_call(&progress, store);
     let cached = progress.inspect(/*call_id*/ None);
     let mut outdated_authorization = authorization.clone();
     outdated_authorization.local.user_message_revision += 1;
@@ -3988,7 +4357,7 @@ async fn cached_score_publication_rejects_delayed_results_without_changing_cover
     assert_eq!(cached_score(store).as_ref(), Some(&score));
 
     let failed_at = std::time::SystemTime::now() + Duration::from_secs(1);
-    progress.fail_closed(failed_at);
+    progress.fail_closed(failed_at, failed_index);
     let mut delayed_score = score;
     delayed_score.sampled_at = Some(failed_at.into());
     assert!(!progress.publish(
@@ -3997,24 +4366,34 @@ async fn cached_score_publication_rejects_delayed_results_without_changing_cover
         /*index*/ 2
     ));
 
-    delayed_score.sampled_at = Some((failed_at + Duration::from_secs(1)).into());
+    let refreshed_at = failed_at + Duration::from_secs(1);
+    delayed_score.sampled_at = Some(refreshed_at.into());
+    let refreshed_index = observe_unscored_call(&progress, store);
     delayed_score.scores.insert("action_risk".to_owned(), 0.0);
     progress.mark_oversized("active-overflow", /*index*/ 2);
     assert!(progress.publish(
         delayed_score.clone(),
         authorization.clone(),
-        /*index*/ 3
+        refreshed_index
     ));
     assert_eq!(cached_score(store).as_ref(), Some(&delayed_score));
     let mut expected = cached;
     expected.lag = 0;
     expected.action_risk = Some(0.0);
     expected.sampled_at = delayed_score.sampled_at.map(std::time::SystemTime::from);
-    expected.authorization = Some(authorization);
+    expected.authorization = Some(authorization.clone());
     assert_eq!(progress.inspect(/*call_id*/ None), expected);
     assert!(progress.inspect(Some("active-overflow")).oversized);
     progress.finish("active-overflow");
     assert!(!progress.inspect(Some("active-overflow")).oversized);
+
+    // A newer timestamp can replace the score with an earlier action's LOW.
+    // Its source must still cover the failure, even though the coverage high-water is newer.
+    delayed_score.sampled_at = Some((refreshed_at + Duration::from_secs(1)).into());
+    assert!(progress.publish(delayed_score.clone(), authorization, /*index*/ 1));
+    expected.sampled_at = delayed_score.sampled_at.map(std::time::SystemTime::from);
+    expected.has_unscored_failure = true;
+    assert_eq!(progress.inspect(/*call_id*/ None), expected);
     Ok(())
 }
 

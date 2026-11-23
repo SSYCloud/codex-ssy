@@ -211,7 +211,7 @@ where
             let catalog = self
                 .providers
                 .list_for_turn(SkillListQuery {
-                    turn_id: thread_store.level_id().to_string(),
+                    turn_id: Some(thread_store.level_id().to_string()),
                     executor_roots: Vec::new(),
                     host_snapshot: None,
                     include_host_skills: false,
@@ -355,7 +355,7 @@ where
             let config = &step_state.config;
             let host_skills = step_state.host_catalog.as_ref();
             let query = SkillListQuery {
-                turn_id: input.turn_id.clone(),
+                turn_id: Some(input.turn_id.clone()),
                 executor_roots: Vec::new(),
                 host_snapshot: host_snapshot.clone(),
                 include_host_skills: host_skills.is_none() && !host_catalog_in_world_state,
@@ -375,14 +375,14 @@ where
                 self.emit_warning(thread_store.level_id(), Some(&input.turn_id), warning);
             }
 
-            let selected_entries = collect_explicit_skill_mentions(&input.user_input, &catalog);
+            let selected_entries = collect_explicit_skill_mentions(input.user_input, &catalog);
             let shadow_selection_turn = if config.shadow_selection_enabled {
                 let mut shadow_catalog = catalog.clone();
                 if let Some(host_skills) = host_skills {
                     shadow_catalog.extend(host_skills.clone());
                 }
                 let shadow_selected_entries =
-                    collect_explicit_skill_mentions(&input.user_input, &shadow_catalog);
+                    collect_explicit_skill_mentions(input.user_input, &shadow_catalog);
                 Some(self.shadow_selection.start(
                     &input,
                     shadow_catalog,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::context::world_state::WorldStateSnapshot;
-use crate::context_manager::is_user_turn_boundary;
+use crate::context_manager::is_instruction_turn_boundary;
 use codex_history::ResponseItemEnvelope;
 use codex_history::TurnAttribution;
 use codex_protocol::ContextWindowId;
@@ -193,15 +193,29 @@ impl Session {
         turn_context: &TurnContext,
         rollout_items: &[RolloutItem],
     ) -> RolloutReconstruction {
+        let policy = self
+            .state
+            .lock()
+            .await
+            .session_configuration
+            .guardian_retention;
+        let retention = policy.map(|policy| codex_history::MessageRetention {
+            thread_id: self.thread_id(),
+            policy,
+        });
         ContextManager::reconstruct_rollout(
             rollout_items,
             turn_context.history_mode,
-            ContextManager::for_session(
-                turn_context.root_capabilities_restricted,
-                &turn_context.config.features,
-                turn_context.config.guardian_context_budgeting(),
-                std::sync::Arc::clone(&self.item_id_generator),
-            ),
+            |ids| {
+                ContextManager::for_session(
+                    turn_context.root_capabilities_restricted,
+                    &turn_context.config.features,
+                    turn_context.config.guardian_reuses_parent_compaction(),
+                    turn_context.config.guardian_context_budgeting(),
+                    ids,
+                    retention,
+                )
+            },
             turn_context.model_info().truncation_policy.into(),
         )
     }
@@ -212,9 +226,13 @@ impl ContextManager {
     pub(crate) fn reconstruct_rollout(
         rollout_items: &[RolloutItem],
         history_mode: ThreadHistoryMode,
-        mut history: Self,
+        create_history: impl FnOnce(codex_thread_context_ids::ThreadContextIds) -> Self,
         truncation_policy: TruncationPolicy,
     ) -> RolloutReconstruction {
+        // Reconstruction may mint temporary revisions before restoring durable ones.
+        // Use an independent allocator for replay.
+        let ids = codex_history::context_ids_from_rollout(rollout_items);
+        let mut history = create_history(ids);
         // Rejection facts are durable across compaction boundaries. File IDs are immutable,
         // so retaining a fact after rollback is conservative and cannot suppress a different
         // future upload.
@@ -282,9 +300,13 @@ impl ContextManager {
                 | RolloutItem::EventMsg(_) => None,
             })
             .peekable();
-        let last_started_turn_id = started_turn_ids
-            .peek()
-            .map(|id| (*id).to_owned())
+        let last_started_turn_id = replay_items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => Some(event.turn_id.clone()),
+                _ => None,
+            })
             .or_else(|| resume_metadata.and_then(|metadata| metadata.last_started_turn_id.clone()));
         // Saved attribution still identifies the turn when continuation eligibility was cleared.
         let checkpoint_turn_id = resume_metadata.and_then(|metadata| {
@@ -457,7 +479,7 @@ impl ContextManager {
                     let active_segment =
                         active_segment.get_or_insert_with(ActiveReplaySegment::default);
                     active_segment.counts_as_user_turn |=
-                        is_user_turn_boundary(&response_item.item);
+                        is_instruction_turn_boundary(response_item);
                 }
                 RolloutItem::InterAgentCommunication(_) => {
                     let active_segment =
@@ -532,8 +554,37 @@ impl ContextManager {
         }
         let rollout_suffix =
             history_checkpoint.map_or(rollout_items, |checkpoint| checkpoint.suffix);
+        // A compacted replacement may already contain a reconstructed hangup input.
+        let tail_ids = rollout_suffix
+            .iter()
+            .filter_map(|item| match item {
+                RolloutItem::RealtimeItem(item) => match &item.content {
+                    codex_protocol::realtime::RealtimeItemContent::SessionInputSaved {
+                        reason: codex_protocol::realtime::SessionInputReason::SessionEnd,
+                        input_item_id,
+                        ..
+                    } => Some(input_item_id.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>();
+        let mut saved_tails = history
+            .raw_items()
+            .filter_map(|item| item.id())
+            .filter(|id| tail_ids.contains(id.as_str()))
+            .map(ToString::to_string)
+            .collect::<std::collections::HashSet<_>>();
         for item in rollout_suffix {
             match item {
+                RolloutItem::RealtimeItem(item) => {
+                    if let Some(input) = Session::realtime_carryover_input(item)
+                        && let Some(id) = input.item.id()
+                        && saved_tails.insert(id.to_string())
+                    {
+                        history.replay_annotated_item(&input, truncation_policy);
+                    }
+                }
                 RolloutItem::RetainedContext(event) => {
                     history.record_retained_context(event);
                 }
@@ -559,13 +610,8 @@ impl ContextManager {
                         // prompt shape.
                         // TODO(ccunningham): if we drop support for None replacement_history compaction items,
                         // we can get rid of this second loop entirely and just build `history` directly in the first loop.
-                        let user_messages =
-                            compact::collect_annotated_user_messages(history.annotated_items());
-                        let rebuilt = compact::build_compacted_history(
-                            Vec::new(),
-                            &user_messages,
-                            &compacted.message,
-                        );
+                        let rebuilt =
+                            compact::build_compacted_history(&history, &compacted.message);
                         let retained_context = history.retained_context().clone();
                         history.replace_annotated(rebuilt);
                         history.restore_retained_context(Some(&retained_context));
@@ -576,7 +622,6 @@ impl ContextManager {
                 }
                 RolloutItem::EventMsg(_)
                 | RolloutItem::TurnContext(_)
-                | RolloutItem::RealtimeItem(_)
                 | RolloutItem::WorldState(_)
                 | RolloutItem::SecurityRiskScore(_)
                 | RolloutItem::TokenUsageRecord(_)
@@ -659,23 +704,23 @@ fn reconstructed_window_from_compaction(compacted: &CompactedItem) -> Option<Rec
         number: compacted.window_number?,
         first_id: compacted
             .first_window_id
-            .as_deref()
-            .and_then(ContextWindowId::parse),
+            .as_ref()
+            .and_then(ContextWindowId::validated),
         previous_id: compacted
             .previous_window_id
-            .as_deref()
-            .and_then(ContextWindowId::parse),
+            .as_ref()
+            .and_then(ContextWindowId::validated),
         id: compacted
             .window_id
-            .as_deref()
-            .and_then(ContextWindowId::parse),
+            .as_ref()
+            .and_then(ContextWindowId::validated),
     })
 }
 
 fn reconstructed_window_from_session_context_window(
     context_window: &SessionContextWindow,
 ) -> Option<ReconstructedWindow> {
-    let id = ContextWindowId::parse(&context_window.window_id)?;
+    let id = context_window.window_id.validated()?;
     Some(ReconstructedWindow {
         number: 0,
         first_id: Some(id.clone()),

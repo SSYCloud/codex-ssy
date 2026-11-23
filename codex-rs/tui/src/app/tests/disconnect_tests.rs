@@ -17,10 +17,10 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
-fn normalize_reconnect_status(popup: &str) -> String {
+pub(super) fn normalize_reconnect_status(popup: &str) -> String {
     let status =
-        regex_lite::Regex::new(r"(?m)^[•◦] (Reconnecting to server… )\([\dhms ]+\)").unwrap();
-    status.replace(popup, "• ${1}(<elapsed>)").into_owned()
+        regex_lite::Regex::new(r"(?m)^[•◦] (Reconnecting to server…|Reconnect failed — check the endpoint, then relaunch) \([\dhms ]+\)").unwrap();
+    normalize_snapshot_paths(status.replace(popup, "• ${1} (<elapsed>)").into_owned())
 }
 
 #[tokio::test]
@@ -308,6 +308,8 @@ async fn disconnected_config_panel_keeps_input() -> Result<()> {
 
     app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Enter.into()))
         .await?;
+    let refresh = events.try_recv()?;
+    assert!(matches!(refresh, AppEvent::RefreshConfigReasoningSummary));
     assert!(app.chat_widget.has_active_view());
     app.app_server_target = AppServerTarget::Remote {
         endpoint: crate::resolve_remote_addr("ws://127.0.0.1:9")?,
@@ -444,7 +446,7 @@ where
             "model/list" => Some(json!({"result": {"data": [], "nextCursor": null}})),
             "collaborationMode/list" => Some(json!({"result": {"data": []}})),
             "configRequirements/read" => Some(json!({"result": {"requirements": null}})),
-            "config/read" => Some(json!({"error": {"code": -32601, "message": "unsupported"}})),
+            "config/read" => Some(json!({"result": {"config": {}, "origins": {}, "layers": []}})),
             _ => respond(request).await,
         };
         let Some(mut response) = response else {

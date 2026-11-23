@@ -1,5 +1,14 @@
+mod display;
+
+pub use display::AgentMessageDisplay;
+pub use display::AgentMessageDisplayVersion;
+pub use display::AnswerAnnotation;
+pub use display::AnswerReplacement;
+pub use display::BlockReason;
+pub use display::HelplineSubject;
+pub use display::TrustedContacts;
+
 use crate::AgentPath;
-use crate::ItemIdGenerator;
 use crate::ThreadId;
 use crate::dynamic_tools::DynamicToolCallOutputContentItem;
 use crate::mcp::CallToolResult;
@@ -151,25 +160,8 @@ pub struct AsyncUserInputQuestion {
     pub options: Option<Vec<String>>,
 }
 
-/// A presentation instruction for Chat to apply to this answer when recovering history.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct AgentMessageDisplay {
-    /// Unknown actions must be left for the producing client to handle.
-    pub action: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub block_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cyber_trusted_access: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub check_trusted_contacts: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, JsonSchema)]
+#[serde(from = "display::StoredModeration")]
 pub struct AgentMessageModeration {
     pub moderated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -488,6 +480,10 @@ pub enum McpAppDisplayMode {
 pub struct McpToolCallItem {
     pub id: String,
     pub server: String,
+    /// Registration scope, not necessarily the server's execution environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub environment_id: Option<String>,
     pub tool: String,
     pub arguments: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -756,10 +752,7 @@ impl HookPromptFragment {
     }
 }
 
-pub fn build_hook_prompt_message(
-    fragments: &[HookPromptFragment],
-    item_id_generator: &ItemIdGenerator,
-) -> Option<ResponseItem> {
+pub fn build_hook_prompt_message(fragments: &[HookPromptFragment]) -> Option<ResponseItem> {
     let mut content = Vec::new();
     let mut metadata = Vec::new();
     for fragment in fragments {
@@ -776,7 +769,7 @@ pub fn build_hook_prompt_message(
     Some(ResponseItem::Message {
         status: None,
         encrypted_content: None,
-        id: Some(item_id_generator("msg")),
+        id: None,
         role: "user".to_string(),
         content,
         phase: None,
@@ -952,14 +945,11 @@ mod tests {
             HookPromptFragment::from_single_hook("Retry with care & joy.", "hook-run-1"),
             HookPromptFragment::from_single_hook("Then summarize cleanly.", "hook-run-2"),
         ];
-        let message =
-            build_hook_prompt_message(&original, &crate::uuid_v7_item_id_generator_for_test())
-                .expect("hook prompt");
+        let message = build_hook_prompt_message(&original).expect("hook prompt");
 
-        let ResponseItem::Message { id, content, .. } = message else {
+        let ResponseItem::Message { content, .. } = message else {
             panic!("expected hook prompt message");
         };
-        assert!(id.is_some_and(|id| id.starts_with("msg_")));
 
         let parsed = parse_hook_prompt_message(/*id*/ None, &content).expect("parsed hook prompt");
         assert_eq!(parsed.fragments, original);

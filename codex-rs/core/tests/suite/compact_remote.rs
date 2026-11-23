@@ -5,6 +5,7 @@ use anyhow::Context;
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use codex_core::RequestCountry;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_extension_api::ExtensionRegistryBuilder;
@@ -312,6 +313,7 @@ async fn remote_compact_v2_retains_metadata_from_resumed_history() -> Result<()>
 
     let builder = || test_codex().with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing());
     let initial = builder()
+        .with_request_country(RequestCountry::from_iso_code("DE")?)
         .with_pre_build_hook(|home| {
             fs::write(
                 home.join("config.toml"),
@@ -334,12 +336,26 @@ async fn remote_compact_v2_retains_metadata_from_resumed_history() -> Result<()>
     let resumed = builder()
         .resume(&server, home, rollout_path.clone())
         .await?;
+    resumed
+        .codex
+        .update_thread_settings(codex_protocol::protocol::ThreadSettingsOverrides {
+            request_country: Some(RequestCountry::UNKNOWN),
+            ..Default::default()
+        })
+        .await?;
     resumed.codex.submit(Op::Compact).await?;
     wait_for_turn_complete(&resumed.codex).await;
     resumed.submit_turn("continue after compaction").await?;
     resumed.codex.shutdown_and_wait().await?;
 
     let requests = response_mock.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.body_json().get("request_country").cloned())
+            .collect::<Vec<_>>(),
+        vec![Some(json!("DE")), Some(Value::Null), Some(Value::Null)]
+    );
     let compact_request = &requests[1];
     assert_eq!(
         compact_request.inputs_of_type("compaction_trigger").len(),
@@ -439,11 +455,7 @@ async fn remote_compact_v2_retains_only_client_developer_messages_when_enabled(
         .context("remote compaction should persist a checkpoint")?;
     let retained_client_developers = replacement_history
         .iter()
-        .filter(|item| {
-            item.metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata.client_authored)
-        })
+        .filter(|item| item.is_always_retained())
         .count();
     assert_eq!(retained_client_developers, usize::from(enabled));
     Ok(())
@@ -463,13 +475,15 @@ async fn remote_compact_v2_records_usage_before_output_validation() -> Result<()
     .await?;
     let codex = &harness.test().codex;
     let rollout_path = codex.rollout_path().context("rollout path")?;
+    let mut sample =
+        responses::ev_completed_with_tokens("before-compact", /*total_tokens*/ 500);
+    sample["response"]["input_transformations"] = json!([{
+        "type": "reasoning", "id": "rs-1", "action": "removed", "reason": "prefix_mismatch",
+    }]);
     let responses_mock = responses::mount_sse_sequence(
         harness.server(),
         vec![
-            sse(vec![responses::ev_completed_with_tokens(
-                "before-compact",
-                /*total_tokens*/ 500,
-            )]),
+            sse(vec![sample]),
             sse(vec![
                 json!({
                     "type": "response.output_item.done",
@@ -528,6 +542,11 @@ async fn remote_compact_v2_records_usage_before_output_validation() -> Result<()
         1,
         "the accepted prompt should be saved exactly once after compaction fails"
     );
+    assert_eq!(
+        codex.last_sampling_cot_removed().await,
+        Some(true),
+        "a failed compaction should preserve the last sampling report",
+    );
     codex.shutdown_and_wait().await?;
 
     let record = fs::read_to_string(&rollout_path)?
@@ -581,6 +600,10 @@ async fn provider_automatic_compaction_uses_v2_responses_endpoint(
                         config.model_provider_id = GCP_PROVIDER_ID.to_string();
                         config.model_provider = provider;
                         config.model_reasoning_summary = Some(ReasoningSummary::Detailed);
+                        config
+                            .features
+                            .enable(Feature::IncrementalToolsLegacyGcp)
+                            .expect("enable incremental tools on Vertex");
                         config
                             .features
                             .enable(Feature::RemoteCompactionV2)
@@ -652,7 +675,7 @@ async fn provider_automatic_compaction_uses_v2_responses_endpoint(
                     request.header("x-openai-internal-codex-responses-lite"),
                     None
                 );
-                assert!(request.inputs_of_type("additional_tools").is_empty());
+                assert!(!request.inputs_of_type("additional_tools").is_empty());
             }
         }
     }

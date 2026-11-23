@@ -203,6 +203,7 @@ pub(super) fn completed_item(
                 TurnItem::McpToolCall(McpToolCallItem {
                     id: event.call_id.clone(),
                     server: event.invocation.server.clone(),
+                    environment_id: event.invocation.environment_id.clone(),
                     tool: event.invocation.tool.clone(),
                     arguments: event
                         .invocation
@@ -250,6 +251,7 @@ pub(super) fn completed_item(
                 input_images: event.input_images.clone(),
                 imagegen_request_id: None,
                 generation_id: event.generation_id.clone(),
+                image_metadata: event.image_metadata.clone(),
             })),
             None,
         )),

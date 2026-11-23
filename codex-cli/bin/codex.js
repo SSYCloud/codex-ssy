@@ -353,10 +353,9 @@ child.on("error", (err) => {
   process.exit(1);
 });
 
+// Keep forwarding signals until the child exits so a second signal can
+// interrupt a graceful shutdown.
 const forwardSignal = (signal) => {
-  if (child.killed) {
-    return;
-  }
   try {
     child.kill(signal);
   } catch {

@@ -204,7 +204,7 @@ class DotSlashReleaseConfigTests(unittest.TestCase):
         # Names from the published rust-v0.167.0-alpha.2 release, which has no
         # Bazel assets: https://github.com/openai/codex/releases/tag/rust-v0.167.0-alpha.2
         cls.assets = set(
-            (github_dir / "scripts/fixtures/codex-0.167.0-alpha.2-assets.txt")
+            (github_dir / "scripts/fixtures/codex-0.171.0-alpha.2-assets.txt")
             .read_text()
             .splitlines()
         )

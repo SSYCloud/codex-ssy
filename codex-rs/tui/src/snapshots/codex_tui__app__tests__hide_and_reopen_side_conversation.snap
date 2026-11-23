@@ -19,32 +19,31 @@ parent-29
 
 › parent draft
 
-  GPT-6.1-Sol default · Main [default]
+  GPT-6.2-Sol default · Main [default]
   New activity · esc latest
 
 100 columns, reopened
-parent-24                                                      │ Side chat×                      +
-                                                               │child-24
-parent-25                                                      │
-                                                               │child-25
-parent-26                                                      │
-                                                               │child-26
-parent-27                                                      │
-                                                               │child-27
-parent-28                                                      │
-                                                               │child-28
-parent-29                                                      │
-                                                               │child-29
+parent-24                                                      │ Side chat  ×                    +
+                                                               │
+parent-25                                                      │child-25
+                                                               │
+parent-26                                                      │child-26
+                                                               │
+parent-27                                                      │child-27
+                                                               │
+parent-28                                                      │child-28
+                                                               │
+parent-29                                                      │child-29
+                                                               │
                                                                │
                                                                │
 › parent draft-                                                │› child draft!
                                                                │
-  GPT-6.1-Sol default                                          │  GPT-6.1-Sol default · Agent
-                                                               │  Side from main thread · ⌃/ to swit
+  GPT-6.2-Sol default                                          │  GPT-6.2-Sol default · Agent
+                                                               │
 
 99 columns, reopened
- Side chat×                                                                                     +
-child-24
+ Side chat            ×                                                                         +
 
 child-25
 
@@ -57,7 +56,8 @@ child-28
 child-29
 
 
+
 › child draft!
 
-  GPT-6.1-Sol default · Agent
-                                               Side from main thread · ⌃/ to switch · ⌃c to close
+  GPT-6.2-Sol default · Agent
+  Side from main thread · ⌃/ to switch · ⌃c to close

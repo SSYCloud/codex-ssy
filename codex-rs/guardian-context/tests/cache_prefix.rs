@@ -22,7 +22,7 @@ use codex_guardian_context::TrustedTool;
 use codex_guardian_context::TrustedToolSource;
 use codex_guardian_context::collect_verified_answer_candidates;
 use codex_guardian_context::default_registry;
-use codex_guardian_context::prepare_sync_context;
+use codex_guardian_context::prepare_context;
 use codex_guardian_context::render_original_verified_answer;
 use codex_history::RetainedContext;
 use codex_history::RetainedContextEvent;
@@ -33,7 +33,8 @@ use codex_history::VerifiedQuestionAnswer;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::user_input::UserInput;
-use codex_protocol_test_support::uuid_v7_item_id_generator_for_test;
+
+use codex_thread_context_ids_test_support::thread_context_ids;
 use pretty_assertions::assert_eq;
 
 struct History {
@@ -80,7 +81,7 @@ fn changing_retained_context_and_attestations_preserves_history_before_the_curre
             complete: true,
         },
         RetainedInputSource::Local(None),
-        &uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     // Legacy review history and Felix's retained, thread-owned history use the
     // same composer. Retained assistant growth and eviction must also preserve its prefix.
@@ -112,12 +113,12 @@ fn changing_retained_context_and_attestations_preserves_history_before_the_curre
                         complete: true,
                     },
                     RetainedInputSource::Local(Some(generation + 1)),
-                    &uuid_v7_item_id_generator_for_test(),
+                    &thread_context_ids(),
                 );
             }
             let reviews =
                 PreviousReviews::try_from_fragments(vec![codex_guardian_context::PreviousReview {
-                    id: uuid_v7_item_id_generator_for_test()("review"),
+                    id: thread_context_ids().next_item("review"),
                     fragment: format!("Host-attested decision {generation}: denied."),
                 }])
                 .unwrap();
@@ -141,6 +142,7 @@ fn changing_retained_context_and_attestations_preserves_history_before_the_curre
                     target: ContextTarget::Async,
                     history: &history,
                     transcript: &profile.transcript,
+                    is_selected_exec_output: None,
                     root_conversation: &[],
                     root_conversation_candidates: None,
                     trusted_user_answers: &[],
@@ -153,13 +155,15 @@ fn changing_retained_context_and_attestations_preserves_history_before_the_curre
                     node_repl: None,
                 })
                 .unwrap();
-            let transcript = profile.prepare_transcript(
-                collected.transcript_entries(),
+            let context = prepare_context(
+                std::borrow::Cow::Owned(collected),
+                &profile,
                 /*entry_number_offset*/ 0,
-            );
-            let context = collected
-                .compose(ContextPresentation::Async, transcript)
-                .unwrap();
+                ContextPresentation::Async,
+                codex_guardian_context::ContextBudgeting::Fixed,
+                &[],
+            )
+            .unwrap();
             let retained_text = context
                 .retained_instructions()
                 .into_user_inputs()
@@ -241,7 +245,7 @@ fn elastic_verified_answers_preserve_question_answer_identity() {
             answer,
             acceptance_order: Some(7),
         },
-        &uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     let trusted_answers = collect_verified_answer_candidates(&retained);
     let root = [GuardianRootMessage::UserInput(original.clone())];
@@ -257,6 +261,7 @@ fn elastic_verified_answers_preserve_question_answer_identity() {
                 target: ContextTarget::Sync,
                 history: &history,
                 transcript: &profile.transcript,
+                is_selected_exec_output: None,
                 root_conversation: &root,
                 root_conversation_candidates: None,
                 trusted_user_answers: &trusted_answers,
@@ -289,15 +294,17 @@ fn elastic_verified_answers_preserve_question_answer_identity() {
                 ),
             ]
             .into(),
+            ..Default::default()
         };
-        let messages = prepare_sync_context(
-            collected,
+        let messages = prepare_context(
+            std::borrow::Cow::Owned(collected),
             &profile,
             /*entry_number_offset*/ 0,
             ContextPresentation::SyncFull {
                 session_id: "worker",
             },
             ContextBudgeting::Elastic,
+            &[],
         )
         .unwrap()
         .prepare_elastic_entries(&config)
