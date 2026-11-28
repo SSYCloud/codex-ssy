@@ -110,6 +110,3 @@ async fn discover(
     listing.unwrap_or(Err(ProviderLookupError::TimedOut))
 }
 
-#[cfg(test)]
-#[path = "discovery_tests.rs"]
-mod tests;

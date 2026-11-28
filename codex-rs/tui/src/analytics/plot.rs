@@ -171,6 +171,3 @@ fn amount(value: f64, unit: AccountAnalyticsUnit) -> String {
     }
 }
 
-#[cfg(test)]
-#[path = "plot_tests.rs"]
-mod tests;

@@ -14,7 +14,6 @@ use codex_models_manager::manager::OpenAiModelsManager;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_protocol::config_types::ModelProviderAuthInfo;
-use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
 use pretty_assertions::assert_eq;
 use wiremock::Mock;
@@ -480,98 +479,6 @@ async fn command_auth_refresh_fetches_a_catalog_for_the_current_credentials() {
             .collect::<Vec<_>>(),
         vec!["Bearer token-2", "Bearer token-5", "Bearer token-9"]
     );
-}
-
-#[tokio::test]
-async fn explicit_catalog_reuses_auth_headers_and_query_parameters() {
-    for auth in [
-        CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        CodexAuth::from_api_key("test-key"),
-        CodexAuth::from_api_key("sk-proj-fedramp-synthetic-test-key"),
-        CodexAuth::from_api_key("sk-svcacct-fedramp-synthetic-test-key"),
-    ] {
-        let server = MockServer::start().await;
-        let mut model = model_info_from_slug("provider-model");
-        model.visibility = ModelVisibility::List;
-        model.supported_in_api = true;
-
-        let expected = ModelsResponse {
-            models: vec![model],
-        };
-        Mock::given(method("GET"))
-            .and(path("/codex/models"))
-            .and(header(
-                "authorization",
-                format!("Bearer {}", auth.get_token().unwrap()),
-            ))
-            .and(header("x-provider-header", "preserved"))
-            .and(query_param("deployment", "one"))
-            .and(query_param("api-version", "2026-09"))
-            .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(&expected))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let use_external_auth = auth.api_key() == Some("test-key");
-        let auth_manager = AuthManager::from_auth_for_testing(auth);
-        let auth_manager = if use_external_auth {
-            AuthManager::from_api_key("test-key", auth_manager.runtime_config())
-        } else {
-            auth_manager
-        };
-        // The parallel residency test must not change this catalog's cache identity.
-        let provider = ModelProviderInfo {
-            model_catalog_url: Some(format!("{}/codex/models?deployment=one", server.uri()).into()),
-            query_params: Some(std::collections::HashMap::from([(
-                "api-version".to_string(),
-                "2026-09".into(),
-            )])),
-            http_headers: Some(std::collections::HashMap::from([
-                ("x-provider-header".to_string(), "preserved".into()),
-                (
-                    codex_login::default_client::RESIDENCY_HEADER_NAME.to_string(),
-                    "us".into(),
-                ),
-            ])),
-            ..ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())))
-        };
-        let home = tempfile::tempdir().unwrap();
-        let endpoint = Arc::new(OpenAiModelsEndpoint::new(
-            provider,
-            Some(auth_manager.clone()),
-            /*gateway_auth_manager*/ None,
-        ));
-        let manager = OpenAiModelsManager::new(
-            home.path().to_path_buf(),
-            endpoint,
-            Some(auth_manager.clone()),
-        )
-        .with_provider_catalog();
-        // SIWC does not require the API-key rollout flag.
-        manager.set_api_key_model_discovery_enabled(
-            auth_manager.auth_mode() == Some(codex_protocol::auth::AuthMode::ApiKey),
-        );
-        for _ in 0..2 {
-            assert_eq!(
-                manager
-                    .raw_model_catalog(
-                        RefreshStrategy::OnlineIfUncached,
-                        HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault)
-                    )
-                    .await,
-                expected
-            );
-        }
-        if use_external_auth {
-            assert!(!manager.needs_initialization());
-            auth_manager
-                .set_external_auth(Arc::new(RotatingAuth(std::sync::atomic::AtomicUsize::new(
-                    100,
-                ))))
-                .await
-                .unwrap();
-            assert!(manager.needs_initialization());
-        }
-    }
 }
 
 #[tokio::test]

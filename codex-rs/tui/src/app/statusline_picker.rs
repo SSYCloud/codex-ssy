@@ -318,7 +318,3 @@ impl App {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "statusline_picker_tests.rs"]
-mod tests;

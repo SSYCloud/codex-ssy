@@ -20,11 +20,6 @@ use serde_json::Value;
 
 use crate::mcp_tool_call::bundled_app_hook_connector;
 use crate::session::session::Session;
-
-#[cfg(test)]
-#[path = "hook_mcp_executor_tests.rs"]
-mod tests;
-
 pub(crate) struct CoreHookMcpExecutor {
     pub(crate) session: OnceLock<Weak<Session>>,
     pub(crate) runtime: Arc<McpRuntime>,

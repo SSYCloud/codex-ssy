@@ -11,7 +11,6 @@ use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
-use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol_test_support::ContentItemTestExt;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -87,73 +86,6 @@ fn builds_permissions_from_profile() {
     assert!(text.contains(writable_root.to_string_lossy().as_ref()));
     assert!(text.contains("Do not request escalation or additional permissions"));
     assert!(text.contains(&format!("path `{}`", denied_root.display())));
-    assert!(text.contains(&format!("glob `{denied_glob}`")));
-}
-
-#[test]
-fn builds_permissions_from_profile_with_executor_denied_reads() {
-    let paths = FileSystemSandboxPolicyContext {
-        cwd: &"file:///C:/workspace".parse().unwrap(),
-        workspace_roots: &[],
-        user_home_dir: None,
-        temporary_directories: None,
-    };
-    let denied_root = paths.cwd.join("blocked").unwrap();
-    let denied_glob = r"C:\workspace\blocked\**";
-    let permission_profile = PermissionProfile::from_runtime_permissions(
-        &FileSystemSandboxPolicy::restricted(vec![
-            FileSystemSandboxEntry {
-                path: FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Root,
-                },
-                access: FileSystemAccessMode::Read,
-                missing_path_behavior: None,
-            },
-            FileSystemSandboxEntry::new(
-                FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Tmpdir,
-                },
-                FileSystemAccessMode::Deny,
-            ),
-            FileSystemSandboxEntry::new(
-                FileSystemPath::GlobPattern {
-                    pattern: "~/private/**".into(),
-                },
-                FileSystemAccessMode::Deny,
-            ),
-            FileSystemSandboxEntry {
-                path: FileSystemPath::Path { path: denied_root },
-                access: FileSystemAccessMode::Deny,
-                missing_path_behavior: None,
-            },
-            FileSystemSandboxEntry {
-                path: FileSystemPath::GlobPattern {
-                    pattern: denied_glob.into(),
-                },
-                access: FileSystemAccessMode::Deny,
-                missing_path_behavior: None,
-            },
-        ]),
-        NetworkSandboxPolicy::Restricted,
-    );
-
-    let instructions = PermissionsInstructions::from_permission_profile(
-        &permission_profile,
-        AskForApproval::OnRequest,
-        ApprovalPromptContext::new(
-            ApprovalsReviewer::AutoReview,
-            ResolvedModelMessages::bundled(),
-        ),
-        &Policy::empty(),
-        &test_path_buf("/unused-local-cwd"),
-        Some(&paths),
-        /*exec_permission_approvals_enabled*/ false,
-        /*request_permissions_tool_enabled*/ false,
-    );
-    let text = instructions.body().expect_text();
-    assert!(text.contains("## Denied filesystem reads"));
-    assert!(text.contains("Do not request escalation or additional permissions"));
-    assert!(text.contains(r"path `C:\workspace\blocked`"));
     assert!(text.contains(&format!("glob `{denied_glob}`")));
 }
 

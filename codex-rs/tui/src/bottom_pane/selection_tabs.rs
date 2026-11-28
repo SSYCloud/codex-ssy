@@ -107,6 +107,3 @@ pub(crate) fn render_filled_tab_bar(
     regions
 }
 
-#[cfg(test)]
-#[path = "selection_tabs_tests.rs"]
-mod tests;

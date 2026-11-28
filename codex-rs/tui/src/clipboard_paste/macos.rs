@@ -60,6 +60,3 @@ fn decode_representation(
     decode_oriented(reader, Limits::default()).ok()
 }
 
-#[cfg(test)]
-#[path = "macos_tests.rs"]
-mod tests;

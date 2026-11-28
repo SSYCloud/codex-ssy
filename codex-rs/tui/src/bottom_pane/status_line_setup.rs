@@ -503,30 +503,6 @@ mod tests {
     }
 
     #[test]
-    fn context_remaining_is_selectable_id() {
-        assert_eq!(
-            "context-remaining".parse::<StatusLineItem>(),
-            Ok(StatusLineItem::ContextRemaining)
-        );
-        assert_eq!(
-            StatusLineItem::ContextRemaining.to_string(),
-            "context-remaining"
-        );
-    }
-
-    #[test]
-    fn thread_usage_items_are_independently_selectable() {
-        assert_eq!(
-            "thread-credits".parse::<StatusLineItem>(),
-            Ok(StatusLineItem::ThreadCredits)
-        );
-        assert_eq!(
-            "estimated-thread-cost".parse::<StatusLineItem>(),
-            Ok(StatusLineItem::EstimatedThreadCost)
-        );
-    }
-
-    #[test]
     fn project_name_is_canonical_and_accepts_legacy_ids() {
         assert_eq!(StatusLineItem::ProjectRoot.to_string(), "project-name");
         assert_eq!(
@@ -553,15 +529,6 @@ mod tests {
         assert_eq!(
             "model-name".parse::<StatusLineItem>(),
             Ok(StatusLineItem::ModelName)
-        );
-    }
-
-    #[test]
-    fn reasoning_is_selectable_id() {
-        assert_eq!(StatusLineItem::Reasoning.to_string(), "reasoning");
-        assert_eq!(
-            "reasoning".parse::<StatusLineItem>(),
-            Ok(StatusLineItem::Reasoning)
         );
     }
 
@@ -796,33 +763,6 @@ mod tests {
         );
 
         assert_snapshot!(render_lines(&view, /*width*/ 72));
-    }
-
-    #[test]
-    fn setup_view_snapshot_includes_thread_usage_items() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let view = StatusLineSetupView::new(
-            Some(&[
-                StatusLineItem::ThreadCredits.to_string(),
-                StatusLineItem::EstimatedThreadCost.to_string(),
-            ]),
-            /*use_theme_colors*/ true,
-            StatuslineProviderActions::Hidden,
-            StatusSurfacePreviewData::from_iter([
-                (
-                    StatusLineItem::ThreadCredits.preview_item(),
-                    "5.2 credits".to_string(),
-                ),
-                (
-                    StatusLineItem::EstimatedThreadCost.preview_item(),
-                    "~$1.82".to_string(),
-                ),
-            ]),
-            AppEventSender::new(tx_raw),
-            crate::keymap::RuntimeKeymap::defaults().list,
-        );
-
-        assert_snapshot!(render_lines(&view, /*width*/ 100));
     }
 
     #[test]

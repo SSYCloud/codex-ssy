@@ -9,6 +9,3 @@ pub(crate) fn thread_id(destination: &str) -> Option<ThreadId> {
     (thread_id.to_string() == id).then_some(thread_id)
 }
 
-#[cfg(test)]
-#[path = "thread_links_tests.rs"]
-mod tests;

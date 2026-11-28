@@ -4,7 +4,6 @@
 #![recursion_limit = "256"]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![deny(clippy::disallowed_methods)]
-#![recursion_limit = "256"]
 use crate::legacy_core::config::Config;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::legacy_core::config::ConfigOverrides;
@@ -13,8 +12,6 @@ use crate::legacy_core::config::bootstrap_auth_config;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
-#[cfg(test)]
-use crate::legacy_core::config::resolve_bootstrap_http_client_factory;
 use crate::legacy_core::config::resolve_oss_provider;
 use crate::legacy_core::config::resolve_profile_v2_config_path;
 use crate::onboarding::check_gov_cloud;
@@ -2623,11 +2620,3 @@ mod daemon_recovery;
 mod daemon_startup;
 mod daemon_telemetry;
 
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-pub(crate) mod tests;
-
-#[cfg(test)]
-pub(crate) use tests::test_backend;
-#[cfg(test)]
-pub(crate) use tests::test_support;

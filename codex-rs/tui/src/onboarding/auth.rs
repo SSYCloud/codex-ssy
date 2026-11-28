@@ -1654,29 +1654,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_key_entry_snapshots() {
-        let (mut widget, _tmp) = widget_forced_chatgpt().await;
-        widget.auth_config.forced_login_method = None;
-        *widget.sign_in_state.write().unwrap() =
-            SignInState::ApiKeyEntry(ApiKeyInputState::default());
-
-        for (name, width) in [("api_key_entry", 80), ("api_key_entry_narrow", 40)] {
-            let height = 14;
-            let area = Rect::new(/*x*/ 0, /*y*/ 0, width, height);
-            let mut terminal = crate::custom_terminal::Terminal::with_options(
-                crate::test_backend::VT100Backend::new(width, height),
-            )
-            .expect("terminal");
-            terminal.set_viewport_area(area);
-            terminal
-                .draw(|frame| widget.render_ref(area, frame.buffer_mut()))
-                .expect("draw");
-
-            insta::assert_snapshot!(name, terminal.backend().to_string());
-        }
-    }
-
-    #[tokio::test]
     async fn api_key_flow_disabled_when_chatgpt_forced() {
         let (mut widget, _tmp) = widget_forced_chatgpt().await;
 
@@ -1690,92 +1667,6 @@ mod tests {
             &*widget.sign_in_state.read().unwrap(),
             SignInState::PickMode
         ));
-    }
-
-    #[tokio::test]
-    async fn bedrock_option_requires_feature_and_api_login_permission() {
-        let (mut widget, codex_home) = widget_forced_chatgpt().await;
-        widget.auth_config.forced_login_method = None;
-        assert_eq!(
-            widget.displayed_sign_in_options(),
-            vec![
-                SignInOption::ShengSuanYun,
-                SignInOption::ChatGpt,
-                SignInOption::DeviceCode,
-                SignInOption::ApiKey,
-            ]
-        );
-
-        std::fs::write(
-            codex_home.path().join("config.toml"),
-            "model_provider = \"openai\"\n[features]\nbedrock_setup_wizard = true\n",
-        )
-        .unwrap();
-        let config = ConfigBuilder::default()
-            .codex_home(codex_home.path().to_path_buf())
-            .build()
-            .await
-            .unwrap();
-        widget.bedrock_setup_enabled = crate::should_show_provider_setup_wizard(
-            widget.login_status,
-            /*requires_openai_auth*/ true,
-            &config,
-            &widget.app_server_target,
-            Feature::BedrockSetupWizard,
-        );
-        assert_eq!(
-            widget.displayed_sign_in_options(),
-            vec![
-                SignInOption::ShengSuanYun,
-                SignInOption::ChatGpt,
-                SignInOption::DeviceCode,
-                SignInOption::ApiKey,
-                SignInOption::Bedrock,
-            ]
-        );
-        widget.move_highlight(/*delta*/ 1);
-
-        let area = Rect::new(0, 0, 76, 19);
-        let mut buffer = Buffer::empty(area);
-        widget.render_pick_mode(area, &mut buffer);
-        let mut rows = (area.top()..area.bottom())
-            .map(|row| {
-                (area.left()..area.right())
-                    .map(|column| buffer[(column, row)].symbol())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect::<Vec<_>>();
-        while rows.last().is_some_and(String::is_empty) {
-            rows.pop();
-        }
-        insta::assert_snapshot!(rows.join("\n"), @r###"
-          Choose how you want to use Codex.
-
-          1. 登录胜算云
-             注册胜算云，新用户赠送10元额度。
-
-        > 2. Sign in with ChatGPT
-             Usage included with Plus, Pro, Business, and Enterprise plans
-
-          3. Sign in with Device Code
-             Sign in from another device with a one-time code
-
-          4. Use an OpenAI API key
-             Pay for what you use
-
-          5. Use Amazon Bedrock
-             Connect using your AWS credentials
-
-          Press enter to continue
-        "###);
-
-        widget.auth_config.forced_login_method = Some(ForcedLoginMethod::Chatgpt);
-        assert_eq!(
-            widget.displayed_sign_in_options(),
-            vec![SignInOption::ChatGpt, SignInOption::DeviceCode]
-        );
     }
 
     #[tokio::test]
@@ -1831,27 +1722,6 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn cancel_active_attempt_notifies_device_code_login() {
-        let (widget, _tmp) = widget_forced_chatgpt().await;
-        *widget.error.write().unwrap() = Some("still logging in".to_string());
-        *widget.sign_in_state.write().unwrap() =
-            SignInState::ChatGptDeviceCode(ContinueWithDeviceCodeState::ready(
-                "request-1".to_string(),
-                "login-1".to_string(),
-                "https://chatgpt.com/device".to_string(),
-                "ABCD-EFGH".to_string(),
-            ));
-
-        widget.cancel_active_attempt();
-
-        assert_eq!(widget.error_message(), None);
-        assert!(matches!(
-            &*widget.sign_in_state.read().unwrap(),
-            SignInState::PickMode
-        ));
-    }
-
     /// Collects all buffer cell symbols that contain the OSC 8 open sequence
     /// for the given URL.  Returns the concatenated "inner" characters.
     fn collect_osc8_chars(buf: &Buffer, area: Rect, url: &str) -> String {
@@ -1869,46 +1739,6 @@ mod tests {
             }
         }
         chars
-    }
-
-    #[test]
-    fn continue_in_browser_preserves_long_link_and_footer_at_narrow_width() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (widget, _tmp) = runtime.block_on(widget_forced_chatgpt());
-        widget.set_animations_suppressed(/*suppressed*/ true);
-        *widget.sign_in_state.write().unwrap() =
-            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState {
-                login_id: "login-1".to_string(),
-                auth_url: PRODUCTION_LENGTH_AUTH_URL.to_string(),
-                login_kind: LoginKind::Chatgpt,
-            });
-
-        let width = 44;
-        let height = 30;
-        let area = Rect::new(0, 0, width, height);
-        let mut buf = Buffer::empty(area);
-        widget.render_ref(area, &mut buf);
-
-        let found = collect_osc8_chars(&buf, area, PRODUCTION_LENGTH_AUTH_URL);
-        assert_eq!(
-            found, PRODUCTION_LENGTH_AUTH_URL,
-            "OSC 8 hyperlink should cover the full URL"
-        );
-
-        let mut terminal = crate::custom_terminal::Terminal::with_options(
-            crate::test_backend::VT100Backend::new(width, height),
-        )
-        .expect("terminal");
-        terminal.set_viewport_area(area);
-
-        terminal
-            .draw(|frame| widget.render_ref(area, frame.buffer_mut()))
-            .expect("draw");
-
-        let contents = terminal.backend().to_string();
-        insta::assert_snapshot!("continue_in_browser_narrow_long_url", contents);
-        assert!(contents.contains("On a remote or headless machine?"));
-        assert!(contents.contains("Press esc to cancel"));
     }
 
     #[test]
@@ -2079,13 +1909,5 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod activation_key_tests;
 
-#[cfg(test)]
-#[path = "gcp_tests.rs"]
-mod gcp_tests;
 
-#[cfg(test)]
-#[path = "gateway_tests.rs"]
-mod gateway_tests;

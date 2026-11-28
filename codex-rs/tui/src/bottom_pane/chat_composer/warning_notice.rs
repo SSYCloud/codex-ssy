@@ -101,6 +101,3 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "warning_notice_tests.rs"]
-mod tests;

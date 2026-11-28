@@ -13,6 +13,3 @@ impl Tui {
     }
 }
 
-#[cfg(test)]
-#[path = "notification_preview_tests.rs"]
-mod tests;

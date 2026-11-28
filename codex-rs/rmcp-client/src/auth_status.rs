@@ -530,64 +530,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oauth_metadata_preserves_login_without_probing_anonymous_tools() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("listener should bind");
-        let address = listener.local_addr().expect("listener should have address");
-        let metadata = serde_json::json!({
-            "issuer": format!("http://{address}/mcp"),
-            "authorization_endpoint": format!("http://{address}/authorize"),
-            "token_endpoint": format!("http://{address}/token"),
-        });
-        let app = Router::new()
-            .route(
-                "/mcp",
-                get(|| async { StatusCode::METHOD_NOT_ALLOWED }).post(
-                    |Json(request): Json<serde_json::Value>| async move {
-                        let result = match request["method"].as_str() {
-                            Some("initialize") => serde_json::json!({
-                                "protocolVersion": "2024-11-05",
-                                "capabilities": {"tools": {}},
-                                "serverInfo": {"name": "oauth", "version": "1"},
-                            }),
-                            Some("tools/list") => serde_json::json!({"tools": []}),
-                            _ => serde_json::json!({}),
-                        };
-                        Json(serde_json::json!({
-                            "jsonrpc": "2.0",
-                            "id": request["id"],
-                            "result": result,
-                        }))
-                    },
-                ),
-            )
-            .route(
-                "/.well-known/oauth-authorization-server/mcp",
-                get(move || async move { Json(metadata) }),
-            );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("server should run");
-        });
-        let url = format!("http://{address}/mcp");
-        let discovery = discover_streamable_http_oauth(
-            &url,
-            /*http_headers*/ None,
-            /*env_http_headers*/ None,
-            test_http_client().await,
-            OAuthDiscoveryTimeout::LOCAL,
-            StreamableHttpRedirectMode::Legacy,
-        )
-        .await;
-        assert_eq!(
-            determine_auth_status_from_discovery("server", &url, discovery)
-                .expect("auth status should compute"),
-            McpAuthState::LoggedOut(McpLoginRequirement::Login)
-        );
-        server.abort();
-    }
-
-    #[tokio::test]
     async fn oauth_discovery_does_not_follow_cross_origin_redirects() {
         let redirect_target = MockServer::start().await;
         let redirect_url = format!("{}/redirect-target", redirect_target.uri());

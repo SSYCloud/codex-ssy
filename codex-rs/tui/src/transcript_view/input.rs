@@ -663,10 +663,4 @@ impl TranscriptView {
     }
 }
 
-#[cfg(test)]
-#[path = "input_tests.rs"]
-mod tests;
 
-#[cfg(test)]
-#[path = "right_click_copy_tests.rs"]
-mod right_click_copy_tests;

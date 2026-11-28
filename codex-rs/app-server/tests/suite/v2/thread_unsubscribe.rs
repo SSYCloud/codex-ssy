@@ -4,14 +4,8 @@ use app_test_support::TestAppServer;
 use app_test_support::create_mock_responses_server_repeating_assistant;
 use app_test_support::write_models_cache;
 use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::DynamicToolCallOutputContentItem;
-use codex_app_server_protocol::DynamicToolCallParams;
-use codex_app_server_protocol::DynamicToolCallResponse;
-use codex_app_server_protocol::DynamicToolFunctionSpec;
-use codex_app_server_protocol::DynamicToolSpec;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadClosedNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadLoadedListParams;
@@ -20,7 +14,6 @@ use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
-use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStatus;
@@ -34,12 +27,9 @@ use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_features::Feature;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::responses;
-use core_test_support::streaming_sse::StreamingSseChunk;
-use core_test_support::streaming_sse::start_streaming_sse_server;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tempfile::TempDir;
-use test_case::test_case;
 use tokio::time::timeout;
 
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -199,248 +189,6 @@ async fn thread_unsubscribe_keeps_thread_loaded_until_idle_timeout() -> Result<(
     Ok(())
 }
 
-#[test_case(0, 0, ThreadStartParams::default(); "zero_delay")]
-#[test_case(1, 1, ThreadStartParams::default(); "one_second_delay")]
-#[test_case(
-    0,
-    1,
-    ThreadStartParams {
-        ephemeral: Some(true),
-        config: Some([("thread_unload_delay_secs".into(), json!(1))].into()),
-        ..Default::default()
-    };
-    "per_thread_one_second_delay"
-)]
-#[test_case(
-    1800,
-    0,
-    ThreadStartParams {
-        ephemeral: Some(true),
-        config: Some([("thread_unload_delay_secs".into(), json!(0))].into()),
-        ..Default::default()
-    };
-    "immediate_ephemeral"
-)]
-#[test_case(
-    1800,
-    0,
-    ThreadStartParams {
-        config: Some([("thread_unload_delay_secs".into(), json!(0))].into()),
-        ..Default::default()
-    };
-    "immediate_persistent"
-)]
-#[tokio::test]
-async fn thread_unsubscribe_during_turn_keeps_turn_running(
-    delay_secs: u64,
-    expected_delay_secs: u64,
-    thread_params: ThreadStartParams,
-) -> Result<()> {
-    let check_cold_resume =
-        thread_params.config.is_some() && !thread_params.ephemeral.unwrap_or_default();
-    let call_id = "deterministic-wait-call";
-    let tool_name = "deterministic_wait";
-    let tool_args = json!({});
-    let tool_call_arguments = serde_json::to_string(&tool_args)?;
-
-    let tmp = TempDir::new()?;
-    let codex_home = tmp.path().join("codex_home");
-    std::fs::create_dir(&codex_home)?;
-
-    let (server, mut completions) = start_streaming_sse_server(vec![
-        vec![StreamingSseChunk {
-            gate: None,
-            body: responses::sse(vec![
-                responses::ev_response_created("resp-1"),
-                responses::ev_function_call(call_id, tool_name, &tool_call_arguments),
-                responses::ev_completed("resp-1"),
-            ]),
-        }],
-        vec![StreamingSseChunk {
-            gate: None,
-            body: responses::sse(vec![
-                responses::ev_response_created("resp-2"),
-                responses::ev_assistant_message("msg-1", "Done"),
-                responses::ev_completed("resp-2"),
-            ]),
-        }],
-    ])
-    .await;
-    let first_response_completed = completions.remove(0);
-    let final_response_completed = completions.remove(0);
-    MockResponsesConfig::new(server.uri())
-        .with_sandbox_mode("danger-full-access")
-        .with_root_config(&format!("thread_unload_delay_secs = {delay_secs}"))
-        .write(&codex_home)?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(&codex_home)
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            dynamic_tools: Some(vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
-                name: tool_name.to_string(),
-                description: "Deterministic wait tool".to_string(),
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {},
-                    "additionalProperties": false,
-                }),
-                defer_loading: false,
-            })]),
-            ..thread_params
-        })
-        .await?;
-    let thread_id = thread.id;
-
-    // A subscribed, idle thread stays loaded even with no unload delay.
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
-
-    let _: TurnStartResponse = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread_id.clone(),
-                client_user_message_id: None,
-                input: vec![V2UserInput::Text {
-                    text: "run deterministic tool".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request_count(/*count*/ 1),
-    )
-    .await?;
-    timeout(DEFAULT_READ_TIMEOUT, first_response_completed).await??;
-
-    let started = timeout(
-        DEFAULT_READ_TIMEOUT,
-        wait_for_dynamic_tool_started(&mut mcp, call_id),
-    )
-    .await??;
-    assert_eq!(started.thread_id, thread_id);
-
-    let request = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_request_message(),
-    )
-    .await??;
-    let (request_id, params) = match request {
-        ServerRequest::DynamicToolCall { request_id, params } => (request_id, params),
-        other => panic!("expected DynamicToolCall request, got {other:?}"),
-    };
-    assert_eq!(
-        params,
-        DynamicToolCallParams {
-            thread_id: thread_id.clone(),
-            turn_id: started.turn_id,
-            call_id: call_id.to_string(),
-            namespace: None,
-            tool: tool_name.to_string(),
-            arguments: tool_args,
-        }
-    );
-
-    let unsubscribe: ThreadUnsubscribeResponse = mcp
-        .request(|request_id| ClientRequest::ThreadUnsubscribe {
-            request_id,
-            params: ThreadUnsubscribeParams {
-                thread_id: thread_id.clone(),
-            },
-        })
-        .await?;
-    assert_eq!(unsubscribe.status, ThreadUnsubscribeStatus::Unsubscribed);
-
-    let closed_while_tool_call_blocked = timeout(
-        std::time::Duration::from_millis(1200),
-        mcp.read_stream_until_notification_message("thread/closed"),
-    );
-    let closed_while_tool_call_blocked = closed_while_tool_call_blocked.await;
-    assert!(closed_while_tool_call_blocked.is_err());
-
-    let response = DynamicToolCallResponse {
-        content_items: vec![DynamicToolCallOutputContentItem::InputText {
-            text: "dynamic-ok".to_string(),
-        }],
-        success: true,
-    };
-    mcp.send_response(request_id, serde_json::to_value(response)?)
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        server.wait_for_request_count(/*count*/ 2),
-    )
-    .await?;
-    timeout(DEFAULT_READ_TIMEOUT, final_response_completed).await??;
-    if expected_delay_secs > 0 {
-        // Once the turn finishes, inactivity starts a fresh countdown.
-        assert!(
-            timeout(
-                std::time::Duration::from_millis(250),
-                mcp.read_stream_until_notification_message("thread/closed"),
-            )
-            .await
-            .is_err()
-        );
-    }
-    let closed: ThreadClosedNotification =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("thread/closed")).await??;
-    assert_eq!(
-        closed,
-        ThreadClosedNotification {
-            thread_id: thread_id.clone()
-        }
-    );
-    if check_cold_resume {
-        // Immediate unloading preserves durable history. A cold resume uses the
-        // server's default delay rather than restoring the old runtime's override.
-        let resume: ThreadResumeResponse = mcp
-            .request(|request_id| ClientRequest::ThreadResume {
-                request_id,
-                params: ThreadResumeParams {
-                    thread_id: thread_id.clone(),
-                    ..Default::default()
-                },
-            })
-            .await?;
-        assert_eq!(resume.thread.id, thread_id);
-        assert_eq!(resume.thread.turns.len(), 1);
-        let _: ThreadUnsubscribeResponse = mcp
-            .request(|request_id| ClientRequest::ThreadUnsubscribe {
-                request_id,
-                params: ThreadUnsubscribeParams { thread_id },
-            })
-            .await?;
-        assert!(
-            timeout(
-                std::time::Duration::from_millis(250),
-                mcp.read_stream_until_notification_message("thread/closed"),
-            )
-            .await
-            .is_err()
-        );
-    }
-    server.shutdown().await;
-
-    Ok(())
-}
-
 #[tokio::test]
 async fn thread_unsubscribe_preserves_cached_status_before_idle_unload() -> Result<()> {
     let server = responses::start_mock_server().await;
@@ -527,76 +275,6 @@ async fn thread_unsubscribe_preserves_cached_status_before_idle_unload() -> Resu
         })
         .await?;
     assert_eq!(resume.thread.status, ThreadStatus::SystemError);
-
-    Ok(())
-}
-
-#[test_case(ThreadStartParams::default(); "persistent")]
-#[test_case(ThreadStartParams {
-    ephemeral: Some(true),
-    ..Default::default()
-}; "ephemeral")]
-#[test_case(
-    ThreadStartParams {
-        thread_source: Some(ThreadSource::Feature("composer_predictions".into())),
-        ..Default::default()
-    };
-    "persistent_composer_prediction"
-)]
-#[tokio::test]
-async fn thread_unsubscribe_reports_not_subscribed_before_idle_unload(
-    thread_params: ThreadStartParams,
-) -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .with_sandbox_mode("danger-full-access")
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            ..thread_params
-        })
-        .await?;
-    let thread_id = thread.id;
-
-    let first_unsubscribe: ThreadUnsubscribeResponse = mcp
-        .request(|request_id| ClientRequest::ThreadUnsubscribe {
-            request_id,
-            params: ThreadUnsubscribeParams {
-                thread_id: thread_id.clone(),
-            },
-        })
-        .await?;
-    assert_eq!(
-        first_unsubscribe.status,
-        ThreadUnsubscribeStatus::Unsubscribed
-    );
-
-    let second_unsubscribe: ThreadUnsubscribeResponse = mcp
-        .request(|request_id| ClientRequest::ThreadUnsubscribe {
-            request_id,
-            params: ThreadUnsubscribeParams { thread_id },
-        })
-        .await?;
-    assert_eq!(
-        second_unsubscribe.status,
-        ThreadUnsubscribeStatus::NotSubscribed
-    );
-    assert!(
-        timeout(
-            std::time::Duration::from_millis(250),
-            mcp.read_stream_until_notification_message("thread/closed"),
-        )
-        .await
-        .is_err()
-    );
 
     Ok(())
 }

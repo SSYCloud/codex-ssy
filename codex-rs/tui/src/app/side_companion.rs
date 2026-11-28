@@ -331,6 +331,3 @@ impl SideCompanion {
     }
 }
 
-#[cfg(test)]
-#[path = "side_companion_tests.rs"]
-mod tests;

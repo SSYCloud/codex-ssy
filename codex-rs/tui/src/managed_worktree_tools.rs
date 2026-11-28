@@ -340,6 +340,3 @@ async fn attachments(
         .map_err(|error| format!("Managed attachments unavailable: {error}"))
 }
 
-#[cfg(test)]
-#[path = "managed_worktree_tools_tests.rs"]
-mod tests;

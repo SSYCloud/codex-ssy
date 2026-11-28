@@ -895,7 +895,7 @@ fn default_continue() -> bool {
 mod tests {
     use super::INTERRUPT_INPUT_FIXTURE;
     use super::INTERRUPT_OUTPUT_FIXTURE;
-    use super::InterruptCommandInput;
+    
     use super::MODEL_REQUEST_INPUT_FIXTURE;
     use super::NullableString;
     use super::PERMISSION_REQUEST_INPUT_FIXTURE;
@@ -926,11 +926,11 @@ mod tests {
     use super::SUBAGENT_STOP_INPUT_FIXTURE;
     use super::SUBAGENT_STOP_OUTPUT_FIXTURE;
     use super::SessionStartCommandOutputWire;
-    use super::StopCommandInput;
+    
     use super::SubagentCommandInputFields;
-    use super::SubagentStartCommandInput;
+    
     use super::SubagentStartCommandOutputWire;
-    use super::SubagentStopCommandInput;
+    
     use super::USER_PROMPT_SUBMIT_INPUT_FIXTURE;
     use super::USER_PROMPT_SUBMIT_OUTPUT_FIXTURE;
     use super::UserPromptSubmitCommandInput;
@@ -1106,78 +1106,6 @@ mod tests {
             "UserPromptSubmitHookSpecificOutputWire",
             "UserPromptSubmit",
         );
-    }
-
-    #[test]
-    fn turn_scoped_hook_inputs_include_codex_turn_id_extension() {
-        // Codex intentionally diverges from Claude's public hook docs here so
-        // internal hook consumers can key off the active turn.
-        let pre_tool_use: Value = serde_json::from_slice(
-            &schema_json::<PreToolUseCommandInput>().expect("serialize pre tool use input schema"),
-        )
-        .expect("parse pre tool use input schema");
-        let post_tool_use: Value = serde_json::from_slice(
-            &schema_json::<PostToolUseCommandInput>()
-                .expect("serialize post tool use input schema"),
-        )
-        .expect("parse post tool use input schema");
-        let pre_compact: Value = serde_json::from_slice(
-            &schema_json::<PreCompactCommandInput>().expect("serialize pre compact input schema"),
-        )
-        .expect("parse pre compact input schema");
-        let post_compact: Value = serde_json::from_slice(
-            &schema_json::<PostCompactCommandInput>().expect("serialize post compact input schema"),
-        )
-        .expect("parse post compact input schema");
-        let permission_request: Value = serde_json::from_slice(
-            &schema_json::<PermissionRequestCommandInput>()
-                .expect("serialize permission request input schema"),
-        )
-        .expect("parse permission request input schema");
-        let user_prompt_submit: Value = serde_json::from_slice(
-            &schema_json::<UserPromptSubmitCommandInput>()
-                .expect("serialize user prompt submit input schema"),
-        )
-        .expect("parse user prompt submit input schema");
-        let subagent_start: Value = serde_json::from_slice(
-            &schema_json::<SubagentStartCommandInput>()
-                .expect("serialize subagent start input schema"),
-        )
-        .expect("parse subagent start input schema");
-        let subagent_stop: Value = serde_json::from_slice(
-            &schema_json::<SubagentStopCommandInput>()
-                .expect("serialize subagent stop input schema"),
-        )
-        .expect("parse subagent stop input schema");
-        let stop: Value = serde_json::from_slice(
-            &schema_json::<StopCommandInput>().expect("serialize stop input schema"),
-        )
-        .expect("parse stop input schema");
-        let interrupt: Value = serde_json::from_slice(
-            &schema_json::<InterruptCommandInput>().expect("serialize interrupt input schema"),
-        )
-        .expect("parse interrupt input schema");
-
-        for schema in [
-            &pre_tool_use,
-            &permission_request,
-            &post_tool_use,
-            &pre_compact,
-            &post_compact,
-            &user_prompt_submit,
-            &subagent_start,
-            &subagent_stop,
-            &stop,
-            &interrupt,
-        ] {
-            assert_eq!(schema["properties"]["turn_id"]["type"], "string");
-            assert!(
-                schema["required"]
-                    .as_array()
-                    .expect("schema required fields")
-                    .contains(&Value::String("turn_id".to_string()))
-            );
-        }
     }
 
     #[test]

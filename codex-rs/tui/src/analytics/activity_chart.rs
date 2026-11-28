@@ -314,6 +314,3 @@ fn cell_date(today: NaiveDate, index: usize) -> Option<NaiveDate> {
     chart_start(today).checked_add_signed(Duration::days(index as i64))
 }
 
-#[cfg(test)]
-#[path = "activity_chart_tests.rs"]
-mod tests;

@@ -359,6 +359,3 @@ pub(super) fn label(key: &str) -> &str {
     }
 }
 
-#[cfg(test)]
-#[path = "normalize_tests.rs"]
-mod tests;

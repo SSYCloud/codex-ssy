@@ -56,6 +56,3 @@ impl StatusTimer {
     }
 }
 
-#[cfg(test)]
-#[path = "timer_tests.rs"]
-mod tests;

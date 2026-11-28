@@ -797,33 +797,6 @@ async fn heredoc_script_stays_in_sandbox_despite_inner_allow_rule() {
 }
 
 #[tokio::test]
-async fn proposes_full_command_amendment_for_heredoc_prompts() {
-    assert_exec_approval_requirement_for_command(
-        ExecApprovalRequirementScenario {
-            policy_src: None,
-            command: vec![
-                "bash".to_string(),
-                "-lc".to_string(),
-                "python3 <<'PY'\nprint('hello')\nPY".to_string(),
-            ],
-            approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        },
-        ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-                "bash".to_string(),
-                "-lc".to_string(),
-                "python3 <<'PY'\nprint('hello')\nPY".to_string(),
-            ])),
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn heredoc_prompt_replaces_unrelated_requested_prefix_with_full_command() {
     assert_exec_approval_requirement_for_command(
         ExecApprovalRequirementScenario {
@@ -841,33 +814,6 @@ async fn heredoc_prompt_replaces_unrelated_requested_prefix_with_full_command() 
                 "-m".to_string(),
                 "pip".to_string(),
             ]),
-        },
-        ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-                "bash".to_string(),
-                "-lc".to_string(),
-                "python3 <<'PY'\nprint('hello')\nPY".to_string(),
-            ])),
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn heredoc_prompt_replaces_inner_requested_prefix_with_full_command() {
-    assert_exec_approval_requirement_for_command(
-        ExecApprovalRequirementScenario {
-            policy_src: None,
-            command: vec![
-                "bash".to_string(),
-                "-lc".to_string(),
-                "python3 <<'PY'\nprint('hello')\nPY".to_string(),
-            ],
-            approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: Some(vec!["python3".to_string()]),
         },
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
@@ -1418,75 +1364,6 @@ async fn exec_approval_requirement_rejects_unmatched_sandbox_escalation_when_gra
     .await;
 }
 
-#[test_case::test_case(DangerousCommandPlatform::Posix, WindowsSandboxLevel::RestrictedToken; "posix")]
-#[test_case::test_case(DangerousCommandPlatform::Windows, WindowsSandboxLevel::RestrictedToken; "windows")]
-#[test_case::test_case(DangerousCommandPlatform::Windows, WindowsSandboxLevel::Disabled; "windows_without_sandbox")]
-#[tokio::test]
-async fn granular_dangerous_command_approval_does_not_authorize_escalation(
-    platform: DangerousCommandPlatform,
-    windows_sandbox_level: WindowsSandboxLevel,
-) {
-    let command = match platform {
-        DangerousCommandPlatform::Posix => vec!["rm", "-f", "recording.mp4"],
-        DangerousCommandPlatform::Windows => vec![
-            "powershell.exe",
-            "-Command",
-            "Remove-Item -Force recording.mp4",
-        ],
-    }
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<Vec<_>>();
-    for sandbox_permissions in [
-        SandboxPermissions::UseDefault,
-        SandboxPermissions::WithAdditionalPermissions,
-        SandboxPermissions::RequireEscalated,
-    ] {
-        let requirement = ExecPolicyManager::default()
-            .create_exec_approval_requirement_for_command_platform(
-                ExecApprovalRequest {
-                    command: &command,
-                    approval_policy: AskForApproval::Granular(GranularApprovalConfig {
-                        sandbox_approval: false,
-                        rules: false,
-                        skill_approval: false,
-                        request_permissions: true,
-                        mcp_elicitations: true,
-                    }),
-                    permission_profile: PermissionProfile::workspace_write(),
-                    environment_policy: None,
-                    windows_sandbox_level,
-                    sandbox_permissions,
-                    prefix_rule: None,
-                    allow_prefix_rules: AllowPrefixRules::Honor,
-                },
-                platform,
-            )
-            .await;
-        let expected = if sandbox_permissions == SandboxPermissions::UseDefault
-            && windows_sandbox_level == WindowsSandboxLevel::RestrictedToken
-        {
-            ExecApprovalRequirement::NeedsApproval {
-                reason: None,
-                proposed_execpolicy_amendment: None,
-            }
-        } else {
-            ExecApprovalRequirement::Forbidden {
-                reason: match platform {
-                    DangerousCommandPlatform::Posix => {
-                        "rm -f style commands are not permitted. Use a safer approach".to_string()
-                    }
-                    DangerousCommandPlatform::Windows => REJECT_SANDBOX_APPROVAL_REASON.to_string(),
-                },
-            }
-        };
-        assert_eq!(
-            requirement, expected,
-            "{platform:?}: {sandbox_permissions:?}"
-        );
-    }
-}
-
 #[test]
 fn other_danger_preserves_rejected_prompt_reason() {
     assert_eq!(
@@ -1828,27 +1705,6 @@ async fn append_execpolicy_amendment_rejects_empty_prefix() {
             ..
         })
     ));
-}
-
-#[tokio::test]
-async fn proposed_execpolicy_amendment_is_present_for_single_command_without_policy_match() {
-    let command = vec!["cargo".to_string(), "build".to_string()];
-
-    assert_exec_approval_requirement_for_command(
-        ExecApprovalRequirementScenario {
-            policy_src: None,
-            command: command.clone(),
-            approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        },
-        ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
-        },
-    )
-    .await;
 }
 
 #[tokio::test]

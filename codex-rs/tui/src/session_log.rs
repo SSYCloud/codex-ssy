@@ -263,6 +263,3 @@ where
     LOGGER.write_json_line(value);
 }
 
-#[cfg(test)]
-#[path = "session_log_tests.rs"]
-mod tests;

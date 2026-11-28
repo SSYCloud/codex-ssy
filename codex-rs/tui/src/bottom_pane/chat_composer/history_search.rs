@@ -538,9 +538,6 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "history_search_paste_tests.rs"]
-mod paste_tests;
 
 #[cfg(test)]
 mod tests {

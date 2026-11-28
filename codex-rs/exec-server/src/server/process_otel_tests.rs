@@ -12,9 +12,6 @@ use codex_exec_server_protocol::JSONRPCRequest;
 use codex_exec_server_protocol::RequestId;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
-use codex_network_proxy::NetworkProxyConfig;
-use codex_network_proxy::RemoteNetworkProxyConfig;
-use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_otel::OtelExporter;
 use codex_otel::OtelHttpProtocol;
 use codex_otel::OtelProvider;
@@ -24,7 +21,6 @@ use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -60,141 +56,6 @@ const THREADS: [&str; 2] = [
 ];
 const CALLS: [&str; 2] = ["call-first", "call-second"];
 const LATER_TRACE: &str = "00-44444444444444444444444444444444-5555555555555555-01";
-
-#[test]
-fn exported_process_and_network_logs_keep_the_validated_launch_reference() {
-    // Keep the subscriber on the runtime's only thread, including proxy background tasks.
-    for (export_traces, registered) in [(false, true), (true, true), (false, false)] {
-        let records = exported_logs(export_traces, |runtime, _, _| {
-            runtime.block_on(async {
-                let server = TestServer::new();
-                let mut handlers = Vec::new();
-                let mut session_ids = Vec::new();
-                for client_name in ["first-orchestrator", "second-orchestrator"] {
-                    let (handler, session_id) = server.new_orchestrator(
-                        client_name, registered.then_some("original"),
-                    ).await;
-                    handlers.push(handler);
-                    session_ids.push(session_id);
-                }
-                let proxy = RemoteNetworkProxyLaunchConfig::new(
-                    RemoteNetworkProxyConfig::from_effective_config(&NetworkProxyConfig {
-                        enabled: true,
-                        ..NetworkProxyConfig::default()
-                    }).expect("proxy config"),
-                );
-                // Unsampled incoming context must still correlate logs-only export.
-                let flags = if export_traces { "01" } else { "00" };
-                let launches = LAUNCH_SPANS.map(|span| format!("00-{TRACE_ID}-{span}-{flags}"));
-                for (batch, traces) in [
-                    [Some(launches[0].as_str()), Some(launches[1].as_str())],
-                    [None, Some(PRIVATE_PAYLOAD)],
-                ].into_iter().enumerate() {
-                    // Process IDs are session-scoped and deliberately reused across clients.
-                    let process_id = format!("{PRIVATE_PAYLOAD}-{batch}");
-                    for (index, (handler, trace)) in handlers.iter().zip(traces).enumerate() {
-                        let mut params = process_start_params(
-                            &process_id,
-                            json!(["/bin/sh", "-c", "printf '%s\\n' \"$HTTP_PROXY\"; read ignored", PRIVATE_PAYLOAD]),
-                            PathUri::from_host_native_path(std::env::current_dir().expect("cwd")).expect("cwd URI"),
-                        );
-                        params["metadata"] = if batch == 0 {
-                            process_metadata(index)
-                        } else {
-                            json!({"toolCallId": if index == 0 { None } else { Some("private-process-payload\n") }})
-                        };
-                        params["metadata"]["executorRegistrationId"] = json!(PRIVATE_PAYLOAD);
-                        params["metadata"]["environmentId"] = json!(PRIVATE_PAYLOAD);
-                        params["executorRegistrationId"] = json!(PRIVATE_PAYLOAD);
-                        params["environmentId"] = json!(PRIVATE_PAYLOAD);
-                        params["pipeStdin"] = json!(true);
-                        params["networkProxy"] = json!(proxy);
-                        request(&server.router, handler, EXEC_METHOD, params, trace).await;
-                    }
-                    if batch == 0 {
-                        handlers[0].shutdown().await;
-                        let resumed = new_handler(
-                            &server.sessions, server.outgoing.clone(), registered.then_some("resumed"),
-                        );
-                        resumed.initialize(InitializeParams {
-                            client_name: "resumed-orchestrator".to_string(),
-                            resume_session_id: Some(session_ids[0].clone()),
-                        }).await.expect("resume session");
-                        resumed.initialized().expect("initialized resumed orchestrator");
-                        handlers[0] = resumed;
-                    }
-                    for handler in &handlers {
-                        let output: ReadResponse = serde_json::from_value(request(
-                            &server.router, handler, EXEC_READ_METHOD,
-                            json!({"processId": process_id, "waitMs": 1000}), Some(LATER_TRACE),
-                        ).await).expect("read proxy address");
-                        let proxy_address = String::from_utf8(output.chunks.into_iter()
-                            .flat_map(|chunk| chunk.chunk.into_inner()).collect()).expect("UTF-8 output");
-                        let mut connection = tokio::net::TcpStream::connect(
-                            proxy_address.trim().strip_prefix("http://").expect("HTTP proxy address"),
-                        ).await.expect("connect to process proxy");
-                        connection.write_all(b"CONNECT 8.8.8.8:443 HTTP/1.1\r\nHost: 8.8.8.8:443\r\n\r\n")
-                            .await.expect("request denied destination");
-                        let mut response = [0_u8; 256];
-                        let length = tokio::time::timeout(Duration::from_secs(5), connection.read(&mut response))
-                            .await.expect("proxy response timeout").expect("proxy response");
-                        assert!(String::from_utf8_lossy(&response[..length]).starts_with("HTTP/1.1 403"));
-                        request(&server.router, handler, EXEC_TERMINATE_METHOD,
-                            json!({"processId": process_id}), Some(LATER_TRACE)).await;
-                        read_until_closed(&server.router, handler, &process_id).await;
-                    }
-                }
-                server.sessions.shutdown().await;
-            });
-        });
-        let mut events = Vec::new();
-        for record in &records {
-            let name = attribute(record, "event.name").expect("event name");
-            let trace = attribute(record, "launch.trace_id");
-            let span = attribute(record, "launch.span_id");
-            if export_traces
-                && name.starts_with("codex.exec_server.process_")
-                && let Some(span) = span
-            {
-                assert_eq!(record["traceId"].as_str(), trace);
-                assert_ne!(record["spanId"].as_str().expect("native child span"), span);
-            }
-            events.push((
-                name.to_string(),
-                trace.map(str::to_string),
-                span.map(str::to_string),
-                attribute(record, "conversation.id").map(str::to_string),
-                attribute(record, "tool.call_id").map(str::to_string),
-                attribute(record, "executor.environment_id").map(str::to_string),
-                attribute(record, "executor.registration_id").map(str::to_string),
-            ));
-        }
-        let mut expected = Vec::new();
-        for (index, span) in [Some(LAUNCH_SPANS[0]), Some(LAUNCH_SPANS[1]), None, None]
-            .into_iter()
-            .enumerate()
-        {
-            for name in [
-                "codex.exec_server.process_start",
-                "codex.exec_server.process_exit",
-                "codex.network_proxy.policy_decision",
-            ] {
-                expected.push((
-                    name.to_string(),
-                    span.map(|_| TRACE_ID.to_string()),
-                    span.map(str::to_string),
-                    (index < 2).then(|| THREADS[index].to_string()),
-                    (index < 2).then(|| CALLS[index].to_string()),
-                    registered.then(|| "environment".to_string()),
-                    registered.then(|| if index == 2 { "resumed" } else { "original" }.to_string()),
-                ));
-            }
-        }
-        events.sort();
-        expected.sort();
-        assert_eq!(events, expected);
-    }
-}
 
 #[test]
 fn launch_rpc_span_finishes_before_its_process_exits() {

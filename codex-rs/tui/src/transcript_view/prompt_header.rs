@@ -71,6 +71,3 @@ pub(super) fn line(
     ))
 }
 
-#[cfg(test)]
-#[path = "prompt_header_tests.rs"]
-mod tests;

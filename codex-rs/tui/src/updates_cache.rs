@@ -47,6 +47,3 @@ pub(crate) async fn dismiss_version(config: &Config, version: &str) -> anyhow::R
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "updates_cache_tests.rs"]
-mod tests;

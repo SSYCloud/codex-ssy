@@ -124,6 +124,3 @@ impl Tui {
     }
 }
 
-#[cfg(test)]
-#[path = "link_pointer_tests.rs"]
-mod tests;

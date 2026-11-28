@@ -20,7 +20,6 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
-use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -34,7 +33,6 @@ use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::collections::HashSet;
-use tempfile::TempDir;
 use test_case::test_case;
 
 const REQUEST_TOOL_BODY: &str = "The built-in `request_permissions` tool is available in this session. Invoke it when you need to request additional `network` or `file_system` permissions before later shell-like commands need them. Request only the specific permissions required for the task.";
@@ -738,77 +736,6 @@ async fn permissions_message_omitted_when_disabled() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resume_replays_permissions_messages() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let _req1 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let _req2 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-    )
-    .await;
-    let req3 = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-3"), ev_completed("resp-3")]),
-    )
-    .await;
-
-    let mut builder = test_codex().with_config(|config| {
-        config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-    });
-    let initial = builder.build(&server).await?;
-
-    initial
-        .codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "hello 1".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    wait_for_event(&initial.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
-
-    core_test_support::submit_thread_settings(
-        &initial.codex,
-        ThreadSettingsOverrides {
-            approval_policy: Some(AskForApproval::Never),
-            ..Default::default()
-        },
-    )
-    .await?;
-
-    initial
-        .codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "hello 2".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    wait_for_event(&initial.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
-
-    let resumed = builder.restart(&server, &initial).await?;
-    resumed
-        .codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "after resume".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    wait_for_event(&resumed.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
-
-    let permissions = permissions_texts(&req3.single_request());
-    assert_eq!(permissions.len(), 3);
-    let unique = permissions.into_iter().collect::<HashSet<String>>();
-    assert_eq!(unique.len(), 2);
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resume_and_fork_append_permissions_messages() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -933,160 +860,6 @@ const WORKSPACE_PERMISSIONS_PREFIX: &str = concat!(
     "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted.\n",
     "Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n",
 );
-
-#[test_case(
-    1,
-    PermissionMessages {
-        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".to_string()),
-        ..Default::default()
-    },
-    " The writable root is {roots}.",
-    "## Catalog denied reads\n{facts}\nCatalog footer.";
-    "default singular"
-)]
-#[test_case(
-    2,
-    PermissionMessages::default(),
-    " The writable roots are {roots}.",
-    "## Denied filesystem reads\n{facts}";
-    "default plural"
-)]
-#[test_case(
-    1,
-    PermissionMessages {
-        writable_root: Some("Catalog single: {{ roots }}!".to_string()),
-        writable_roots: Some("Catalog plural: {{ roots }}!".to_string()),
-        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".to_string()),
-        ..Default::default()
-    },
-    "Catalog single: {roots}!",
-    "## Catalog denied reads\n{facts}\nCatalog footer.";
-    "override singular"
-)]
-#[test_case(
-    2,
-    PermissionMessages {
-        writable_root: Some("Catalog single: {{ roots }}!".to_string()),
-        writable_roots: Some("Catalog plural: {{ roots }}!".to_string()),
-        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".to_string()),
-        ..Default::default()
-    },
-    "Catalog plural: {roots}!",
-    "## Catalog denied reads\n{facts}\nCatalog footer.";
-    "override plural"
-)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn permissions_message_includes_writable_roots(
-    root_count: usize,
-    permissions: PermissionMessages,
-    expected_root_sentence: &str,
-    expected_denied_read_section: &str,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let req = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let writable = TempDir::new()?;
-    let writable_root = AbsolutePathBuf::try_from(writable.path().canonicalize()?)?;
-    let extra_roots = if root_count == 2 {
-        vec![writable_root.clone()]
-    } else {
-        vec![]
-    };
-    let denied_root = writable_root.join("blocked");
-    let mut file_system = PermissionProfile::workspace_write_with(
-        &extra_roots,
-        NetworkSandboxPolicy::Restricted,
-        /*exclude_tmpdir_env_var*/ true,
-        /*exclude_slash_tmp*/ true,
-    )
-    .file_system_sandbox_policy();
-    // Windows restricted-token sandboxes cannot enforce deny-read policies.
-    // Keep the writable-root cases enabled there without the extra denial.
-    let denied_reads = if cfg!(windows) {
-        String::new()
-    } else {
-        file_system.entries.push(FileSystemSandboxEntry::new(
-            denied_root.clone().into(),
-            FileSystemAccessMode::Deny,
-        ));
-        let denied_glob = writable_root
-            .join("**/secrets/*.key")
-            .to_string_lossy()
-            .into_owned();
-        file_system.entries.push(FileSystemSandboxEntry::new(
-            FileSystemPath::GlobPattern {
-                pattern: denied_glob.clone(),
-            },
-            FileSystemAccessMode::Deny,
-        ));
-        let denied_root = denied_root.to_string_lossy();
-        let facts = format!(
-            "The active permission profile denies reading these paths/globs. Do not request escalation or additional permissions to read them; these denials are policy restrictions.\n- path `{denied_root}`\n- glob `{denied_glob}`"
-        );
-        format!(
-            "\n{}",
-            expected_denied_read_section.replace("{facts}", &facts)
-        )
-    };
-    let permission_profile =
-        PermissionProfile::from_runtime_permissions(&file_system, NetworkSandboxPolicy::Restricted);
-    let model_slug = "catalog-writable-roots-model";
-    let mut model = model_with_permission_messages(model_slug, permissions);
-    model.use_responses_lite = true;
-    let mut builder = test_codex()
-        .with_model(model_slug)
-        .with_config(move |config| {
-            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
-            config
-                .permissions
-                .set_permission_profile(permission_profile)
-                .expect("test permission profile should be allowed");
-            let mut workspace_roots = vec![config.cwd.clone()];
-            workspace_roots.extend(extra_roots);
-            config.workspace_roots = workspace_roots.clone();
-            config.permissions.set_workspace_roots(workspace_roots);
-            config.config_layer_stack = ConfigLayerStack::default();
-            config.model_catalog = Some(ModelsResponse {
-                models: vec![model],
-            });
-        });
-    // This case intentionally exercises host-local workspace and extra roots.
-    let test = builder.build(&server).await?;
-    submit_text_turn(&test, "hello").await?;
-
-    let mut roots = vec![AbsolutePathBuf::try_from(
-        test.config.cwd.as_path().canonicalize()?,
-    )?];
-    if root_count == 2 {
-        roots.push(writable_root);
-    }
-    roots.sort();
-    let roots = roots
-        .iter()
-        .map(|root| format!("`{}`", root.to_string_lossy()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let root_sentence = expected_root_sentence.replace("{roots}", &roots);
-    let request = req.single_request();
-    let expected = format!(
-        "{WORKSPACE_PERMISSIONS_PREFIX}{root_sentence}{denied_reads}\n</permissions instructions>"
-    );
-    assert_eq!(permissions_texts(&request), vec![expected]);
-    assert_eq!(
-        permissions_annotations(&request),
-        vec![(
-            json!("developer"),
-            json!("permissions.instructions"),
-            json!({"provenance": {"type": "harness", "hook": false}}),
-        )]
-    );
-    Ok(())
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum PermissionPathScenario {

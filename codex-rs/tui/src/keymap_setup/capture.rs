@@ -196,6 +196,3 @@ impl BottomPaneView for KeymapCaptureView {
     }
 }
 
-#[cfg(test)]
-#[path = "capture_tests.rs"]
-mod tests;

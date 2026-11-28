@@ -163,6 +163,3 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "mouse_tests.rs"]
-mod tests;

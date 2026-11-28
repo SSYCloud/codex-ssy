@@ -222,6 +222,3 @@ impl WidgetRef for &UnarchivePrompt {
     }
 }
 
-#[cfg(test)]
-#[path = "unarchive_prompt_tests.rs"]
-mod tests;

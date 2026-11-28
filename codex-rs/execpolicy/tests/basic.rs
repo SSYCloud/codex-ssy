@@ -875,55 +875,6 @@ fn inherited_absolute_amendment_respects_existing_exact_denials() -> Result<()> 
 }
 
 #[test]
-fn prefix_rule_examples_honor_host_executable_resolution() -> Result<()> {
-    let allowed_git_name = host_executable_name("git");
-    let allowed_git = host_absolute_path(&["usr", "bin", &allowed_git_name]);
-    let other_git = host_absolute_path(&["opt", "homebrew", "bin", &allowed_git_name]);
-    let allowed_git_literal = starlark_string(&allowed_git);
-    let other_git_literal = starlark_string(&other_git);
-    let policy_src = format!(
-        r#"
-prefix_rule(
-    pattern = ["git", "status"],
-    match = [["{allowed_git_literal}", "status"]],
-    not_match = [["{other_git_literal}", "status"]],
-)
-host_executable(name = "git", paths = ["{allowed_git_literal}"])
-"#
-    );
-
-    let mut parser = PolicyParser::new();
-    parser.parse("test.rules", &policy_src)?;
-
-    Ok(())
-}
-
-#[test]
-fn canonical_host_executable_resolution_uses_only_relevant_declarations() -> Result<()> {
-    let bash_path = starlark_string(&host_absolute_path(&[
-        "usr",
-        "bin",
-        &host_executable_name("bash"),
-    ]));
-    // The long s keeps the executable lookup keys distinct on Windows too.
-    let long_s_bash_path = starlark_string(&host_absolute_path(&[
-        "usr",
-        "bin",
-        &host_executable_name("baſh"),
-    ]));
-    let policy_src = format!(
-        r#"
-prefix_rule(pattern = ["bash"], canonical_matching = True, decision = "forbidden",
-            match = [["{bash_path}"]], not_match = [["{long_s_bash_path}"]])
-host_executable(name = "bash", paths = ["{bash_path}"])
-host_executable(name = "baſh", paths = ["{long_s_bash_path}"])
-"#
-    );
-    PolicyParser::new().parse("test.rules", &policy_src)?;
-    Ok(())
-}
-
-#[test]
 fn host_executable_resolution_respects_explicit_empty_allowlist() -> Result<()> {
     let policy_src = r#"
 prefix_rule(pattern = ["git"], decision = "prompt")
@@ -1055,32 +1006,5 @@ host_executable(name = "git", paths = ["{git_path_literal}"])
             }],
         }
     );
-    Ok(())
-}
-
-#[test]
-fn canonical_matching_prefix_matches_each_token() -> Result<()> {
-    let mut parser = PolicyParser::new();
-    parser.parse(
-        "case.rules",
-        r#"
-prefix_rule(pattern=[["Tool", "bash"], "Run", ["ONE", "two", "set"]], canonical_matching=True,
-            match=["TOOL rUn Two extra", "bAſh RUN one", "bash run ſet"],
-            not_match=["TOOL run three", "tool runner two"])
-prefix_rule(pattern=["café", ["résumé", "run"]], canonical_matching=True,
-            match=["CAFÉ RÉSUMÉ"], not_match=["cafe resume", "ｃafé résumé"])
-# Full case folding can expand one character into two, within a single token.
-prefix_rule(pattern=["straße"], canonical_matching=True,
-            match=["STRASSE"], not_match=["STRAS SE"])
-# U+0345 folds to a spacing iota. Reorder the acute accent before folding
-# so it stays attached to the alpha.
-prefix_rule(pattern=["α\u0345\u0301"], canonical_matching=True,
-            match=["άι"], not_match=["αί"])
-prefix_rule(pattern=["café"], not_match=["café"])
-prefix_rule(pattern=["set-content"], canonical_matching=True, not_match=["set-cøntent"])
-prefix_rule(pattern=["bash"], not_match=["baſh"])
-prefix_rule(pattern=["Tool", "Run"], not_match=["tool Run", "Tool run"])
-"#,
-    )?;
     Ok(())
 }

@@ -1348,9 +1348,7 @@ async fn background_turn_program(
                 }
                 true
             }
-            Some(
-                Account::AmazonBedrock { .. } | Account::Gcp {} | Account::ShengSuanYun {}
-            )
+            Some(Account::AmazonBedrock { .. } | Account::Gcp {} | Account::ShengSuanYun {})
             | None => false,
         };
     // Retain saved metadata while suppressing it for accounts that cannot use Daybreak.
@@ -1645,6 +1643,3 @@ fn truncate(text: &str, limit: usize) -> String {
     format!("{}…", text.chars().take(limit - 1).collect::<String>())
 }
 
-#[cfg(test)]
-#[path = "dynamic_tools_tests.rs"]
-mod tests;

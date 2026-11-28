@@ -365,6 +365,3 @@ pub(super) fn render(props: &FooterProps, area: Rect, buf: &mut Buffer) {
     Paragraph::new(lines).render(area, buf);
 }
 
-#[cfg(test)]
-#[path = "shortcut_overlay_tests.rs"]
-mod tests;

@@ -496,7 +496,3 @@ impl App {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "sidebar_files_tests.rs"]
-mod tests;

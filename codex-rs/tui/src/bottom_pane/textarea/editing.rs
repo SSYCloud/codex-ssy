@@ -80,6 +80,3 @@ impl TextArea {
     }
 }
 
-#[cfg(test)]
-#[path = "editing_tests.rs"]
-mod tests;

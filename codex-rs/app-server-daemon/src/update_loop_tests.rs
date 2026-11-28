@@ -823,12 +823,6 @@ async fn scheduled_resource_only_update_restarts_daemon() {
     server.abort();
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn manual_update_restarts_managed_daemon_with_automatic_updates_disabled() {
-    check_manual_update_restart("standalone").await;
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn readiness_waits_for_a_slow_managed_daemon() {

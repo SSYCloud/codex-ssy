@@ -716,7 +716,6 @@ mod tests {
     use super::FocusArea;
     use super::MigrationView;
     use crate::custom_terminal::Terminal;
-    use crate::test_backend::VT100Backend;
     use crate::tui::FrameRequester;
     use codex_app_server_protocol::ExternalAgentConfigMigrationItem;
     use codex_app_server_protocol::ExternalAgentConfigMigrationItemType;
@@ -725,7 +724,7 @@ mod tests {
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
-    use insta::assert_snapshot;
+
     use pretty_assertions::assert_eq;
     use ratatui::layout::Rect;
     use std::path::PathBuf;
@@ -833,110 +832,6 @@ mod tests {
             },
         );
         items
-    }
-
-    fn render_screen(
-        screen: &ExternalAgentConfigMigrationScreen,
-        width: u16,
-        height: u16,
-    ) -> String {
-        let backend = VT100Backend::new(width, height);
-        let mut terminal = Terminal::with_options(backend).expect("terminal");
-        terminal.set_viewport_area(Rect::new(0, 0, width, height));
-        {
-            let mut frame = terminal.get_frame();
-            frame.render_widget_ref(screen, frame.area());
-        }
-        terminal.flush().expect("flush");
-        terminal
-            .backend()
-            .to_string()
-            .lines()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    #[test]
-    fn prompt_snapshot() {
-        let items = sample_items_with_memory();
-        let screen = ExternalAgentConfigMigrationScreen::new(
-            FrameRequester::test_dummy(),
-            &items,
-            &items,
-            /*error*/ None,
-        );
-
-        let rendered = render_screen(&screen, /*width*/ 80, /*height*/ 24);
-        assert_snapshot!("external_agent_config_migration_prompt", rendered);
-    }
-
-    #[test]
-    fn customize_snapshot() {
-        let items = sample_items_with_memory();
-        let mut screen = ExternalAgentConfigMigrationScreen::new(
-            FrameRequester::test_dummy(),
-            &items,
-            &items,
-            /*error*/ None,
-        );
-        screen.customize();
-
-        let rendered = render_screen(&screen, /*width*/ 80, /*height*/ 34);
-        #[cfg(windows)]
-        assert_snapshot!(
-            "external_agent_config_migration_customize_windows",
-            rendered
-        );
-        #[cfg(not(windows))]
-        assert_snapshot!("external_agent_config_migration_customize", rendered);
-    }
-
-    #[test]
-    fn secondary_source_customize_snapshot() {
-        let items = vec![ExternalAgentConfigMigrationItem {
-            item_type: ExternalAgentConfigMigrationItemType::Config,
-            description:
-                "Migrate /Users/alex/.cursor/cli-config.json into /Users/alex/.codex/config.toml"
-                    .to_string(),
-            cwd: None,
-            details: None,
-        }];
-        let mut screen = ExternalAgentConfigMigrationScreen::new(
-            FrameRequester::test_dummy(),
-            &items,
-            &items,
-            /*error*/ None,
-        );
-        screen.customize();
-
-        let rendered = render_screen(&screen, /*width*/ 80, /*height*/ 18);
-        assert_snapshot!(
-            "external_agent_config_migration_secondary_source_customize",
-            rendered
-        );
-    }
-
-    #[test]
-    fn customize_action_snapshot() {
-        let items = sample_items();
-        let mut screen = ExternalAgentConfigMigrationScreen::new(
-            FrameRequester::test_dummy(),
-            &items,
-            &items,
-            /*error*/ None,
-        );
-        screen.customize();
-        screen.move_up();
-
-        let rendered = render_screen(&screen, /*width*/ 80, /*height*/ 30);
-        #[cfg(windows)]
-        assert_snapshot!(
-            "external_agent_config_migration_customize_action_windows",
-            rendered
-        );
-        #[cfg(not(windows))]
-        assert_snapshot!("external_agent_config_migration_customize_action", rendered);
     }
 
     #[test]

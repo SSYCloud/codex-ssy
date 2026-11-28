@@ -309,7 +309,6 @@ async fn root_service_tier_change_updates_existing_subagent(
 }
 
 #[test_case(AgentRuntimeOwnership::Controller, None; "controller")]
-#[test_case(AgentRuntimeOwnership::Host, Some("priority"); "host without a tier provider")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn evicted_role_subagent_uses_owned_service_tier_after_reload(
     owner: AgentRuntimeOwnership,

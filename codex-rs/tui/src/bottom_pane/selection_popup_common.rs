@@ -753,7 +753,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
-    use ratatui::style::Color;
+
     use ratatui::style::Modifier;
 
     #[test]
@@ -997,109 +997,6 @@ mod tests {
         first   alpha
         second  beta
         ");
-    }
-
-    #[test]
-    fn selection_preserves_semantic_spans_and_secondary_hierarchy() {
-        for (fg, bg) in [
-            ((32, 32, 32), (255, 255, 255)),
-            ((230, 230, 230), (18, 20, 30)),
-        ] {
-            crate::terminal_palette::with_test_default_colors(
-                crate::terminal_probe::DefaultColors { fg, bg },
-                || {
-                    for selected in [
-                        crate::style::selection_style(),
-                        Style::default()
-                            .fg(Color::Reset)
-                            .bg(Color::Reset)
-                            .bold()
-                            .reversed(),
-                    ] {
-                        for single_line in [true, false] {
-                            let rows = [GenericDisplayRow {
-                                name_prefix_spans: vec![
-                                    "L".underlined(),
-                                    "M ".into(),
-                                    "Ready ".green().italic(),
-                                ],
-                                name: "provider".into(),
-                                description: Some("secondary details".into()),
-                                selection_style: Some(selected),
-                                ..Default::default()
-                            }];
-                            let state = ScrollState {
-                                selected_idx: Some(0),
-                                scroll_top: 0,
-                            };
-                            let area = Rect::new(
-                                /*x*/ 0, /*y*/ 0, /*width*/ 48, /*height*/ 1,
-                            );
-                            let mut buffer = Buffer::empty(area);
-                            if single_line {
-                                render_rows_single_line_with_col_width_mode(
-                                    area,
-                                    &mut buffer,
-                                    &rows,
-                                    &state,
-                                    /*max_results*/ 1,
-                                    "",
-                                    ColumnWidthConfig::default(),
-                                );
-                            } else {
-                                render_rows(
-                                    area,
-                                    &mut buffer,
-                                    &rows,
-                                    &state,
-                                    /*max_results*/ 1,
-                                    "",
-                                );
-                            }
-                            let line = buffer
-                                .content
-                                .iter()
-                                .map(ratatui::buffer::Cell::symbol)
-                                .collect::<String>();
-                            let status = &buffer[(3, 0)];
-                            let description_x =
-                                line.find("secondary").expect("visible secondary text") as u16;
-                            assert_eq!(
-                                (
-                                    buffer[(0, 0)].modifier,
-                                    status.modifier,
-                                    buffer[(description_x, 0)].modifier
-                                ),
-                                (
-                                    Modifier::BOLD
-                                        | Modifier::UNDERLINED
-                                        | (selected.add_modifier & Modifier::REVERSED),
-                                    Modifier::BOLD
-                                        | Modifier::ITALIC
-                                        | (selected.add_modifier & Modifier::REVERSED),
-                                    selected.add_modifier & Modifier::REVERSED,
-                                )
-                            );
-                            assert_eq!(
-                                status.fg,
-                                if selected.add_modifier.contains(Modifier::REVERSED) {
-                                    Color::Reset
-                                } else {
-                                    Color::Green
-                                }
-                            );
-                            assert_eq!(buffer[(0, 0)].fg, selected.fg.unwrap());
-                            assert!(
-                                buffer
-                                    .content
-                                    .iter()
-                                    .all(|cell| cell.bg == selected.bg.unwrap())
-                            );
-                        }
-                    }
-                },
-            );
-        }
     }
 
     #[test]

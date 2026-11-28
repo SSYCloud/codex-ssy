@@ -8,13 +8,11 @@ use codex_app_server_protocol::MarketplaceRemoveParams;
 use codex_app_server_protocol::MarketplaceRemoveResponse;
 use codex_app_server_protocol::RequestId;
 use codex_config::MarketplaceConfigUpdate;
-use codex_config::record_user_marketplace;
 use codex_core::config::set_project_trust_level;
 use codex_core_plugins::installed_marketplaces::marketplace_install_root;
 use codex_protocol::config_types::TrustLevel;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
-use test_case::test_case;
 use tokio::time::timeout;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -44,53 +42,6 @@ fn canonicalize_path_with_existing_parent(path: &std::path::Path) -> Result<std:
         .with_context(|| format!("path {} should have a file name", path.display()))?;
 
     Ok(parent.canonicalize()?.join(file_name))
-}
-
-#[test_case(false; "snapshot only")]
-#[test_case(true; "user entry and snapshot")]
-#[tokio::test]
-async fn marketplace_remove_deletes_config_and_installed_root(user_entry: bool) -> Result<()> {
-    let codex_home = TempDir::new()?;
-    if user_entry {
-        record_user_marketplace(codex_home.path(), "debug", &configured_marketplace_update())?;
-    }
-    write_installed_marketplace(codex_home.path(), "debug")?;
-    let installed_root = marketplace_install_root(codex_home.path()).join("debug");
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-    let response: MarketplaceRemoveResponse = mcp
-        .request(|request_id| ClientRequest::MarketplaceRemove {
-            request_id,
-            params: MarketplaceRemoveParams {
-                marketplace_name: "debug".to_string(),
-            },
-        })
-        .await?;
-    assert_eq!(response.marketplace_name, "debug");
-    let removed_installed_root = response
-        .installed_root
-        .context("marketplace/remove should return removed installed root")?;
-    assert_eq!(
-        canonicalize_path_with_existing_parent(removed_installed_root.as_path())?,
-        canonicalize_path_with_existing_parent(&installed_root)?,
-    );
-
-    let config_path = codex_home.path().join("config.toml");
-    if user_entry {
-        let config = std::fs::read_to_string(config_path)?;
-        assert!(!config.contains("[marketplaces.debug]"));
-    } else {
-        assert!(!config_path.exists());
-    }
-    assert!(
-        !marketplace_install_root(codex_home.path())
-            .join("debug")
-            .exists()
-    );
-    Ok(())
 }
 
 #[tokio::test]

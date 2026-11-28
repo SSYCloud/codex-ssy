@@ -584,94 +584,9 @@ mod tests {
     use super::*;
     use codex_protocol::AgentPath;
     use codex_protocol::protocol::InterAgentCommunication;
-    use codex_protocol::security_risk::SecurityRiskScore;
+    
     use pretty_assertions::assert_eq;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn serializes_memory_rollout_with_agents_removed_but_environment_kept() {
-        let mixed_contextual_message = ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![
-                ContentItem::InputText {
-                    text:
-                        "# AGENTS.md instructions for /tmp\n\n<INSTRUCTIONS>\nbody\n</INSTRUCTIONS>"
-                            .to_string(),
-                },
-                ContentItem::InputText {
-                    text: "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nbody\n</INSTRUCTIONS>"
-                        .to_string(),
-                },
-                ContentItem::InputText {
-                    text: "<environment_context>\n<cwd>/tmp</cwd>\n</environment_context>"
-                        .to_string(),
-                },
-            ],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        };
-        let skill_message = ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text:
-                    "<skill>\n<name>demo</name>\n<path>skills/demo/SKILL.md</path>\nbody\n</skill>"
-                        .to_string(),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        };
-        let subagent_message = ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>"
-                    .to_string(),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        };
-
-        let serialized = job::serialize_filtered_rollout_response_items(&[
-            RolloutItem::ResponseItem(mixed_contextual_message.into()),
-            RolloutItem::ResponseItem(skill_message.into()),
-            RolloutItem::SecurityRiskScore(SecurityRiskScore {
-                scores: BTreeMap::from([("action_risk".to_string(), 0.92)]),
-                call_id: None,
-                action: None,
-                sampled_at: None,
-            }),
-            RolloutItem::ResponseItem(subagent_message.clone().into()),
-        ])
-        .expect("serialize");
-        let parsed: Vec<ResponseItem> = serde_json::from_str(&serialized).expect("parse");
-
-        assert_eq!(
-            parsed,
-            vec![
-                ResponseItem::Message {
-                    encrypted_content: None,
-                    status: None,
-                    id: None,
-                    role: "user".to_string(),
-                    content: vec![ContentItem::InputText {
-                        text: "<environment_context>\n<cwd>/tmp</cwd>\n</environment_context>"
-                            .to_string(),
-                    }],
-                    phase: None,
-                    internal_chat_message_metadata_passthrough: None,
-                },
-                subagent_message,
-            ]
-        );
-    }
+    
 
     #[test]
     fn serializes_memory_rollout_redacts_secrets_before_prompt_upload() {

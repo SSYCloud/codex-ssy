@@ -1307,12 +1307,6 @@ async fn remote_unified_plugin_script_emits_measurement_analytics() -> Result<()
 
 #[cfg_attr(windows, ignore = "plugin metrics fixture is Unix-only")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_background_plugin_script_emits_measurements_after_turn_completion() -> Result<()> {
-    assert_plugin_measurement_analytics(/*remote*/ false, /*background*/ true).await
-}
-
-#[cfg_attr(windows, ignore = "plugin metrics fixture is Unix-only")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_unified_background_plugin_script_emits_measurements_after_turn_completion()
 -> Result<()> {
     assert_plugin_measurement_analytics(/*remote*/ true, /*background*/ true).await

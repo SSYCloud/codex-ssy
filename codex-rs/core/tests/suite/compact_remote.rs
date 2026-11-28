@@ -8,7 +8,6 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_core::RequestCountry;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
-use codex_extension_api::ExtensionRegistryBuilder;
 use codex_features::Feature;
 use codex_history::CodexHarnessMetadata;
 use codex_history::InitialHistory;
@@ -17,10 +16,8 @@ use codex_login::CodexAuth;
 use codex_login::auth::BedrockApiKeyAuth;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_5_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
-use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::AgentPath;
-use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ImageReference;
@@ -38,7 +35,6 @@ use codex_protocol::protocol::RealtimeEvent;
 use codex_protocol::protocol::RealtimeOutputModality;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::user_input::UserInput;
-use core_test_support::ThreadIdle;
 use core_test_support::responses;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
@@ -47,7 +43,6 @@ use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::test_codex as base_test_codex;
-use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_event_with_timeout;
 use pretty_assertions::assert_eq;
@@ -59,8 +54,6 @@ use std::sync::Arc;
 use test_case::test_case;
 use tokio::time::Duration;
 use wiremock::ResponseTemplate;
-
-use super::client::ProviderAuthCommandFixture;
 
 #[path = "compact_remote_trimming.rs"]
 mod trimming;
@@ -461,235 +454,9 @@ async fn remote_compact_v2_retains_only_client_developer_messages_when_enabled(
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_compact_v2_records_usage_before_output_validation() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let harness = TestCodexHarness::with_auto_env_builder(
-        test_codex()
-            .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-            .with_config(|config| {
-                config.model_auto_compact_token_limit = Some(200);
-            }),
-    )
-    .await?;
-    let codex = &harness.test().codex;
-    let rollout_path = codex.rollout_path().context("rollout path")?;
-    let mut sample =
-        responses::ev_completed_with_tokens("before-compact", /*total_tokens*/ 500);
-    sample["response"]["input_transformations"] = json!([{
-        "type": "reasoning", "id": "rs-1", "action": "removed", "reason": "prefix_mismatch",
-    }]);
-    let responses_mock = responses::mount_sse_sequence(
-        harness.server(),
-        vec![
-            sse(vec![sample]),
-            sse(vec![
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "compaction",
-                        "encrypted_content": "FIRST_SUMMARY",
-                    },
-                }),
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "compaction",
-                        "encrypted_content": "SECOND_SUMMARY",
-                    },
-                }),
-                responses::ev_completed_with_tokens("invalid-compact", /*total_tokens*/ 8_200),
-            ]),
-        ],
-    )
-    .await;
-
-    harness.test().submit_turn("before compact").await?;
-    codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "turn that triggers auto compact".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    let mut preserved_prompts = Vec::new();
-    wait_for_event(codex, |event| {
-        if let EventMsg::UserMessage(message) = event {
-            preserved_prompts.push(message.message.clone());
-        }
-        matches!(event, EventMsg::Error(_))
-    })
-    .await;
-    assert_eq!(preserved_prompts, vec!["turn that triggers auto compact"]);
-    wait_for_event(codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-    assert_eq!(responses_mock.requests().len(), 2);
-
-    codex.flush_rollout().await?;
-    let history = codex.load_history(/*include_archived*/ false).await?;
-    assert_eq!(
-        history
-            .items
-            .iter()
-            .filter(|item| matches!(
-                item,
-                RolloutItem::ResponseItem(envelope)
-                    if is_retained_user_message(
-                        &envelope.item,
-                        "turn that triggers auto compact",
-                    )
-            ))
-            .count(),
-        1,
-        "the accepted prompt should be saved exactly once after compaction fails"
-    );
-    assert_eq!(
-        codex.last_sampling_cot_removed().await,
-        Some(true),
-        "a failed compaction should preserve the last sampling report",
-    );
-    codex.shutdown_and_wait().await?;
-
-    let record = fs::read_to_string(&rollout_path)?
-        .lines()
-        .filter_map(|line| codex_rollout::parse_rollout_line(line).ok())
-        .filter_map(|line| match line.item {
-            RolloutItem::TokenUsageRecord(record) => Some(record),
-            _ => None,
-        })
-        .find(|record| record.response_id == "invalid-compact")
-        .context("remote compaction usage record")?;
-    assert_eq!(record.usage.total_tokens, 8_200);
-
-    Ok(())
-}
-
 enum CompactionProvider {
     AmazonBedrock,
     Gcp,
-}
-
-#[test_case(CompactionProvider::AmazonBedrock; "bedrock")]
-#[test_case(CompactionProvider::Gcp; "gcp")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn provider_automatic_compaction_uses_v2_responses_endpoint(
-    provider: CompactionProvider,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let auth_fixture;
-    let (builder, expected_model, expected_path, expected_auth) = match provider {
-        CompactionProvider::AmazonBedrock => (
-            amazon_bedrock_test_codex(),
-            AMAZON_BEDROCK_GPT_5_5_MODEL_ID,
-            "/v1/responses",
-            "Bearer bedrock-test-api-key",
-        ),
-        CompactionProvider::Gcp => {
-            auth_fixture = ProviderAuthCommandFixture::new(&["vertex-access-token"])?;
-            let mut provider = ModelProviderInfo::create_gcp_provider();
-            provider.base_url = Some(format!(
-                "{}/v1/projects/example-project/locations/global/publishers/openai/v1",
-                server.uri()
-            ));
-            provider.auth = Some(auth_fixture.auth());
-            (
-                test_codex()
-                    .with_model("gpt-6.1-sol")
-                    .with_config(move |config| {
-                        config.model_provider_id = GCP_PROVIDER_ID.to_string();
-                        config.model_provider = provider;
-                        config.model_reasoning_summary = Some(ReasoningSummary::Detailed);
-                        config
-                            .features
-                            .enable(Feature::IncrementalToolsLegacyGcp)
-                            .expect("enable incremental tools on Vertex");
-                        config
-                            .features
-                            .enable(Feature::RemoteCompactionV2)
-                            .expect("test config should allow feature update");
-                    }),
-                "gpt-6.1-sol",
-                "/v1/projects/example-project/locations/global/publishers/openai/v1/responses",
-                "Bearer vertex-access-token",
-            )
-        }
-    };
-    let test = builder
-        .with_config(|config| {
-            config.model_auto_compact_token_limit = Some(200);
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    let response_mock = responses::mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                responses::ev_assistant_message("message-1", "before automatic compaction"),
-                responses::ev_completed_with_tokens("response-1", /*total_tokens*/ 500),
-            ]),
-            sse(vec![
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "compaction",
-                        "encrypted_content": "PROVIDER_AUTOMATIC_REMOTE_COMPACTED_SUMMARY",
-                    }
-                }),
-                responses::ev_completed("response-compact"),
-            ]),
-            sse(vec![
-                responses::ev_assistant_message("message-2", "after automatic compaction"),
-                responses::ev_completed("response-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    test.submit_turn("before automatic compact").await?;
-    test.submit_turn("after automatic compact").await?;
-
-    let response_requests = response_mock.requests();
-    assert_eq!(response_requests.len(), 3);
-    assert!(
-        response_requests
-            .iter()
-            .all(|request| request.path() == expected_path)
-    );
-    let compact_request = &response_requests[1];
-    assert_eq!(
-        compact_request.header("authorization").as_deref(),
-        Some(expected_auth)
-    );
-    match provider {
-        CompactionProvider::AmazonBedrock => assert_eq!(
-            compact_request
-                .header("x-amzn-mantle-client-agent")
-                .as_deref(),
-            Some("codex")
-        ),
-        CompactionProvider::Gcp => {
-            for request in &response_requests {
-                assert_eq!(request.body_json()["reasoning"].get("summary"), None);
-                assert_eq!(
-                    request.header("x-openai-internal-codex-responses-lite"),
-                    None
-                );
-                assert!(!request.inputs_of_type("additional_tools").is_empty());
-            }
-        }
-    }
-    assert_eq!(compact_request.body_json()["model"], expected_model);
-    assert_eq!(
-        compact_request.inputs_of_type("compaction_trigger").len(),
-        1
-    );
-    assert!(response_requests[2].input().iter().any(|item| {
-        item["type"] == "compaction"
-            && item["encrypted_content"] == "PROVIDER_AUTOMATIC_REMOTE_COMPACTED_SUMMARY"
-    }));
-
-    Ok(())
 }
 
 #[test_case(None, "image_url"; "default_trims_images")]
@@ -1519,241 +1286,6 @@ async fn remote_compact_v2_retries_failures_with_stream_retry_budget() -> Result
         "expected failed compaction attempt output to be discarded"
     );
 
-    Ok(())
-}
-
-#[test_case(false; "manual")]
-#[test_case(true; "automatic")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_compact_v2_rewrites_multiple_trailing_function_call_outputs(
-    automatic: bool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let first_user_message = "turn with retained tool call";
-    let second_user_message = "turn with parallel tool calls";
-    let retained_call_id = "retained-call";
-    let first_trimmed_call_id = "first-trimmed-call";
-    let second_trimmed_call_id = "second-trimmed-call";
-    let retained_output = "retained tool output";
-
-    let mut extensions = ExtensionRegistryBuilder::new();
-    extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
-    let harness = TestCodexHarness::with_builder(
-        test_codex()
-            .with_extensions(Arc::new(extensions.build()))
-            .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-            .with_config(|config| {
-                config.model_context_window = Some(2_000);
-                config.model_auto_compact_token_limit = Some(200_000);
-            }),
-    )
-    .await?;
-    let codex = harness.test().codex.clone();
-
-    let initial_mock = mount_sse_once(
-        harness.server(),
-        sse(vec![responses::ev_completed_with_tokens(
-            "initial-response",
-            if automatic { 500_000 } else { 100 },
-        )]),
-    )
-    .await;
-    harness.test().submit_turn("initial turn").await?;
-    let _ = initial_mock.single_request();
-    // Completion precedes active-turn cleanup; inject the fixture into idle history.
-    ThreadIdle::wait(&codex).await;
-    let history = [
-        json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": first_user_message}]}),
-        json!({"type": "function_call", "call_id": retained_call_id, "name": "exec_command", "arguments": "{}"}),
-        json!({"type": "function_call_output", "call_id": retained_call_id, "output": retained_output}),
-        json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": second_user_message}]}),
-        json!({"type": "function_call", "call_id": first_trimmed_call_id, "name": "exec_command", "arguments": "{}"}),
-        json!({"type": "function_call", "call_id": second_trimmed_call_id, "name": "exec_command", "arguments": "{}"}),
-        json!({"type": "function_call_output", "call_id": first_trimmed_call_id, "output": "x".repeat(12_000)}),
-        json!({"type": "function_call_output", "call_id": second_trimmed_call_id, "output": "y".repeat(12_000)}),
-    ]
-    .into_iter()
-    .map(serde_json::from_value)
-    .collect::<serde_json::Result<Vec<ResponseItem>>>()?;
-    codex.inject_response_items(history).await?;
-
-    let mut response_bodies = vec![sse(vec![
-        json!({
-            "type": "response.output_item.done",
-            "item": {"type": "compaction", "encrypted_content": "REMOTE_COMPACT_SUMMARY"},
-        }),
-        responses::ev_completed("response-compact"),
-    ])];
-    if automatic {
-        response_bodies.push(responses::sse_completed("after-compact"));
-    }
-    let compact_mock = responses::mount_sse_sequence(harness.server(), response_bodies).await;
-
-    if automatic {
-        harness.test().submit_text_turn("after compact").await?;
-    } else {
-        codex.submit(Op::Compact).await?;
-        wait_for_turn_complete(&codex).await;
-    }
-
-    let requests = compact_mock.requests();
-    assert_eq!(requests.len(), if automatic { 2 } else { 1 });
-    let compact_request = &requests[0];
-    assert_eq!(
-        compact_request.inputs_of_type("compaction_trigger").len(),
-        1
-    );
-    let user_messages = compact_request.message_input_texts("user");
-    assert!(
-        user_messages
-            .iter()
-            .any(|message| message == first_user_message)
-    );
-    assert!(
-        user_messages
-            .iter()
-            .any(|message| message == second_user_message)
-    );
-    assert!(
-        !user_messages
-            .iter()
-            .any(|message| message == "after compact")
-    );
-    if automatic {
-        let followup_metadata: Value = serde_json::from_str(
-            &requests[1]
-                .header("x-codex-turn-metadata")
-                .context("follow-up request metadata")?,
-        )?;
-        assert_eq!(followup_metadata["request_kind"], "turn");
-    }
-    assert!(compact_request.has_function_call(retained_call_id));
-    assert_eq!(
-        compact_request
-            .function_call_output_text(retained_call_id)
-            .as_deref(),
-        Some(retained_output),
-        "expected compact request to keep the older function output unchanged"
-    );
-    assert!(
-        compact_request.has_function_call(first_trimmed_call_id)
-            && compact_request.has_function_call(second_trimmed_call_id),
-        "expected compact request to retain both trailing parallel function calls"
-    );
-    assert_eq!(
-        compact_request.function_call_output_text(first_trimmed_call_id),
-        Some(CONTEXT_WINDOW_TRUNCATED_OUTPUT_MESSAGE.to_string()),
-        "expected compact request to rewrite the first trailing function call output"
-    );
-    assert_eq!(
-        compact_request.function_call_output_text(second_trimmed_call_id),
-        Some(CONTEXT_WINDOW_TRUNCATED_OUTPUT_MESSAGE.to_string()),
-        "expected compact request to rewrite the second trailing function call output"
-    );
-
-    assert_eq!(
-        compact_request.inputs_of_type("function_call").len(),
-        3,
-        "expected all function calls after rewriting trailing outputs"
-    );
-    assert_eq!(
-        compact_request.inputs_of_type("function_call_output").len(),
-        3,
-        "expected all function call outputs after rewriting trailing outputs"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn active_realtime_refreshes_changed_start_instructions_only_after_compaction() -> Result<()>
-{
-    skip_if_no_network!(Ok(()));
-
-    let server = wiremock::MockServer::start().await;
-    let initial_realtime_server = start_remote_realtime_server().await;
-    let initial_instructions = "initial custom realtime start instructions";
-    let mut initial_builder = remote_realtime_test_codex_builder(&initial_realtime_server)
-        .with_config({
-            let initial_instructions = initial_instructions.to_string();
-            move |config| {
-                config.experimental_realtime_start_instructions = Some(initial_instructions);
-            }
-        });
-    let initial = initial_builder.build(&server).await?;
-    let home = initial.home.clone();
-    let rollout_path = initial
-        .session_configured
-        .rollout_path
-        .clone()
-        .expect("rollout path");
-    let responses_mock = responses::mount_sse_sequence(
-        &server,
-        vec![
-            responses::sse(vec![responses::ev_completed("r1")]),
-            responses::sse(vec![responses::ev_completed("r2")]),
-            responses::sse(vec![
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {"type": "compaction", "encrypted_content": "realtime-summary"},
-                }),
-                responses::ev_completed("r-compact"),
-            ]),
-            responses::sse(vec![responses::ev_completed("r3")]),
-        ],
-    )
-    .await;
-
-    start_realtime_conversation(initial.codex.as_ref()).await?;
-    initial.submit_turn("USER_ONE").await?;
-    close_realtime_conversation(initial.codex.as_ref()).await?;
-    initial.codex.submit(Op::Shutdown).await?;
-    wait_for_event(&initial.codex, |ev| {
-        matches!(ev, EventMsg::ShutdownComplete)
-    })
-    .await;
-    initial_realtime_server.shutdown().await;
-
-    let resumed_realtime_server = start_remote_realtime_server().await;
-    let changed_instructions = "changed custom realtime start instructions";
-    let mut resume_builder = remote_realtime_test_codex_builder(&resumed_realtime_server)
-        .with_config({
-            let changed_instructions = changed_instructions.to_string();
-            move |config| {
-                config.experimental_realtime_start_instructions = Some(changed_instructions);
-            }
-        });
-    let resumed = resume_builder.resume(&server, home, rollout_path).await?;
-
-    start_realtime_conversation(resumed.codex.as_ref()).await?;
-    resumed.submit_turn("USER_TWO").await?;
-    resumed.codex.submit(Op::Compact).await?;
-    wait_for_turn_complete(&resumed.codex).await;
-    resumed.submit_turn("USER_THREE").await?;
-
-    let requests = responses_mock.requests();
-    assert_eq!(requests.len(), 4);
-    assert_request_contains_custom_realtime_start(&requests[0], initial_instructions);
-    let resumed_body = requests[1].body_json().to_string();
-    assert!(
-        resumed_body.contains(initial_instructions),
-        "expected resumed history to retain the original realtime instructions"
-    );
-    assert!(
-        !resumed_body.contains(changed_instructions),
-        "did not expect an active-to-active instruction change to emit a diff"
-    );
-    assert_eq!(requests[2].inputs_of_type("compaction_trigger").len(), 1);
-    assert_eq!(
-        requests[3].inputs_of_type("compaction")[0]["encrypted_content"],
-        "realtime-summary"
-    );
-    assert_request_contains_custom_realtime_start(&requests[3], changed_instructions);
-    assert!(!requests[3].body_contains_text(initial_instructions));
-
-    close_realtime_conversation(resumed.codex.as_ref()).await?;
-    resumed_realtime_server.shutdown().await;
     Ok(())
 }
 

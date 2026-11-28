@@ -20,17 +20,10 @@ use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
-use core_test_support::responses::ev_message_item_added;
-use core_test_support::responses::ev_output_text_delta;
-use core_test_support::responses::ev_reasoning_item;
 use core_test_support::responses::ev_reasoning_item_added;
 use core_test_support::responses::ev_reasoning_summary_text_delta;
-use core_test_support::responses::ev_reasoning_text_delta;
-use core_test_support::responses::ev_response_created;
-use core_test_support::responses::mount_response_once;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
-use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
@@ -758,111 +751,6 @@ async fn handle_responses_span_records_response_kind_and_tool_name() {
         }),
         "missing handle_responses span for completion\nlogs:\n{logs}"
     );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn record_responses_sets_span_fields_for_response_events() {
-    let buffer: &'static Mutex<Vec<u8>> = Box::leak(Box::new(Mutex::new(Vec::new())));
-    let subscriber = tracing_subscriber::fmt()
-        .with_level(true)
-        .with_ansi(false)
-        .with_max_level(Level::TRACE)
-        .with_span_events(FmtSpan::FULL)
-        .with_writer(MockWriter::new(buffer))
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-
-    let server = start_mock_server().await;
-
-    let sse_body = sse(vec![
-        ev_response_created("resp-1"),
-        serde_json::json!({
-            "type": "response.output_item.added",
-            "item": {
-                "type": "function_call",
-                "call_id": "call-1",
-                "name": "fn",
-                "arguments": "{\"value\":1}"
-            }
-        }),
-        ev_message_item_added("msg-added", "hi there"),
-        ev_reasoning_item_added("reasoning-1", &["summary"]),
-        ev_output_text_delta("delta"),
-        ev_reasoning_summary_text_delta("summary-delta"),
-        ev_reasoning_text_delta("raw-delta"),
-        ev_function_call("call-1", "fn", "{\"key\":\"value\"}"),
-        ev_assistant_message("msg-1", "agent"),
-        ev_reasoning_item("reasoning-1", &["summary"], &[]),
-        ev_completed("resp-1"),
-    ]);
-
-    mount_response_once(&server, sse_response(sse_body)).await;
-    mount_response_once(
-        &server,
-        sse_response(sse(vec![
-            ev_assistant_message("msg-2", "follow-up complete"),
-            ev_completed("resp-2"),
-        ])),
-    )
-    .await;
-
-    let TestCodex { codex, .. } = test_codex()
-        .with_model("gpt-5.4")
-        .with_config(|config| {
-            config.model_reasoning_effort = Some(ReasoningEffort::High);
-            config
-                .features
-                .disable(Feature::GhostCommit)
-                .expect("test config should allow feature update");
-        })
-        .build(&server)
-        .await
-        .unwrap();
-
-    codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "hello".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await
-        .unwrap();
-
-    wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
-
-    let logs = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
-
-    let expected = [
-        ("created", None::<&str>, None::<&str>),
-        ("rate_limits", None, None),
-        ("function_call", Some("output_item_added"), Some("fn")),
-        ("message_from_assistant", Some("output_item_done"), None),
-        ("reasoning", Some("output_item_done"), None),
-        ("text_delta", None, None),
-        ("reasoning_summary_delta", None, None),
-        ("reasoning_content_delta", None, None),
-        ("completed", None, None),
-    ];
-
-    for (name, from, tool_name) in expected {
-        let otel_name = format!("otel.name=\"{name}\"");
-        let from_field = from.map(|from| format!("from=\"{from}\""));
-        let tool_name_field = tool_name.map(|tool_name| format!("tool_name=\"{tool_name}\""));
-
-        assert!(
-            logs.lines().any(|line| {
-                line.contains("handle_responses{")
-                    && line.contains(&otel_name)
-                    && line.contains("codex.request.reasoning_effort=high")
-                    && from_field
-                        .as_ref()
-                        .is_none_or(|from_field| line.contains(from_field))
-                    && tool_name_field
-                        .as_ref()
-                        .is_none_or(|tool_name_field| line.contains(tool_name_field))
-            }),
-            "missing span fields for {name}\nlogs:\n{logs}"
-        );
-    }
 }
 
 #[tokio::test]

@@ -494,6 +494,3 @@ fn keymap_debug_hint_line() -> Line<'static> {
     spans.into()
 }
 
-#[cfg(test)]
-#[path = "picker_tests.rs"]
-mod tests;

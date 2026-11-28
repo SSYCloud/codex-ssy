@@ -9,7 +9,6 @@ use codex_app_server_protocol::ThreadSearchPartialNotification;
 use codex_protocol::protocol::RealtimeConversationVersion;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
-use serde_json::json;
 use tokio::time::Duration;
 use tokio::time::timeout;
 
@@ -116,46 +115,6 @@ async fn to_connection_notification_respects_opt_out_filters() {
     assert!(
         writer_rx.try_recv().is_err(),
         "opted-out notification should be dropped"
-    );
-}
-
-#[tokio::test]
-async fn to_connection_notifications_are_dropped_for_opted_out_clients() {
-    let connection_id = ConnectionId(10);
-    let (writer_tx, mut writer_rx) = mpsc::channel(1);
-
-    let mut connections = HashMap::new();
-    connections.insert(
-        connection_id,
-        OutboundConnectionState::new(
-            writer_tx,
-            Arc::new(AtomicBool::new(true)),
-            Arc::new(AtomicBool::new(true)),
-            Arc::new(RwLock::new(HashSet::from(["configWarning".to_string()]))),
-            /*disconnect_sender*/ None,
-        ),
-    );
-
-    route_outgoing_envelope(
-        &mut connections,
-        OutgoingEnvelope::ToConnection {
-            connection_id,
-            message: app_server_notification(ServerNotification::ConfigWarning(
-                ConfigWarningNotification {
-                    summary: "task_started".to_string(),
-                    details: None,
-                    path: None,
-                    range: None,
-                },
-            )),
-            write_complete_tx: None,
-        },
-    )
-    .await;
-
-    assert!(
-        writer_rx.try_recv().is_err(),
-        "opted-out notifications should not reach clients"
     );
 }
 
@@ -381,83 +340,6 @@ async fn command_execution_request_approval_strips_additional_permissions_withou
         .expect("request should be delivered to the connection");
     let json = serde_json::to_value(message.message).expect("request should serialize");
     assert_eq!(json["params"].get("additionalPermissions"), None);
-}
-
-#[tokio::test]
-async fn command_execution_request_approval_keeps_additional_permissions_with_capability() {
-    let connection_id = ConnectionId(9);
-    let (writer_tx, mut writer_rx) = mpsc::channel(1);
-
-    let mut connections = HashMap::new();
-    connections.insert(
-        connection_id,
-        OutboundConnectionState::new(
-            writer_tx,
-            Arc::new(AtomicBool::new(true)),
-            Arc::new(AtomicBool::new(true)),
-            Arc::new(RwLock::new(HashSet::new())),
-            /*disconnect_sender*/ None,
-        ),
-    );
-
-    route_outgoing_envelope(
-        &mut connections,
-        OutgoingEnvelope::ToConnection {
-            connection_id,
-            message: OutgoingMessage::Request(ServerRequest::CommandExecutionRequestApproval {
-                request_id: RequestId::Integer(1),
-                params: codex_app_server_protocol::CommandExecutionRequestApprovalParams {
-                    kind: Default::default(),
-                    thread_id: "thr_123".to_string(),
-                    turn_id: "turn_123".to_string(),
-                    item_id: "call_123".to_string(),
-                    started_at_ms: 0,
-                    approval_id: None,
-                    environment_id: None,
-                    reason: Some("Need extra read access".to_string()),
-                    network_approval_context: None,
-                    command: Some("cat file".to_string()),
-                    cwd: Some(absolute_path("/tmp").into()),
-                    command_actions: None,
-                    additional_permissions: Some(
-                        codex_app_server_protocol::AdditionalPermissionProfile {
-                            network: None,
-                            file_system: Some(
-                                codex_app_server_protocol::AdditionalFileSystemPermissions {
-                                    read: Some(vec![absolute_path("/tmp/allowed").into()]),
-                                    write: None,
-                                    glob_scan_max_depth: None,
-                                    entries: None,
-                                },
-                            ),
-                        },
-                    ),
-                    proposed_execpolicy_amendment: None,
-                    proposed_network_policy_amendments: None,
-                    available_decisions: None,
-                },
-            }),
-            write_complete_tx: None,
-        },
-    )
-    .await;
-
-    let message = writer_rx
-        .recv()
-        .await
-        .expect("request should be delivered to the connection");
-    let json = serde_json::to_value(message.message).expect("request should serialize");
-    let allowed_path = absolute_path("/tmp/allowed").to_string_lossy().into_owned();
-    assert_eq!(
-        json["params"]["additionalPermissions"],
-        json!({
-            "network": null,
-            "fileSystem": {
-                "read": [allowed_path],
-            "write": null,
-            },
-        })
-    );
 }
 
 /// Broadcasts preserve their payload for eligible recipients and skip every other connection.

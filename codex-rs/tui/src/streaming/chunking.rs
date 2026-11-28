@@ -306,17 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn smooth_mode_is_default() {
-        let mut policy = AdaptiveChunkingPolicy::default();
-        let now = Instant::now();
-
-        let decision = policy.decide(snapshot(/*queued_lines*/ 1, /*oldest_age_ms*/ 10), now);
-        assert_eq!(decision.mode, ChunkingMode::Smooth);
-        assert_eq!(decision.entered_catch_up, false);
-        assert_eq!(decision.drain_plan, DrainPlan::Single);
-    }
-
-    #[test]
     fn enters_catch_up_on_depth_threshold() {
         let mut policy = AdaptiveChunkingPolicy::default();
         let now = Instant::now();

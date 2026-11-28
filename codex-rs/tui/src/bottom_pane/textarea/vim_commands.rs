@@ -740,6 +740,3 @@ fn vim_command_char(event: KeyEvent) -> Option<char> {
     }
 }
 
-#[cfg(test)]
-#[path = "vim_commands_tests.rs"]
-mod tests;

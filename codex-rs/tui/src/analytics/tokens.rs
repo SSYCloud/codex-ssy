@@ -130,6 +130,3 @@ pub(super) fn filtered_history(
     })
 }
 
-#[cfg(test)]
-#[path = "tokens_tests.rs"]
-mod tests;

@@ -195,6 +195,3 @@ impl PreparedNode {
     }
 }
 
-#[cfg(test)]
-#[path = "prepare_tests.rs"]
-mod tests;

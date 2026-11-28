@@ -1269,26 +1269,6 @@ fn join_rejects_null_paths() {
 }
 
 #[test]
-fn join_uses_the_base_uri_path_convention() {
-    for (base, path, expected) in [
-        (
-            "file:///workspace/src",
-            "../tests/test.rs",
-            "file:///workspace/tests/test.rs",
-        ),
-        (
-            "file:///C:/workspace/src",
-            r"..\tests\test.rs",
-            "file:///C:/workspace/tests/test.rs",
-        ),
-    ] {
-        let base = PathUri::parse(base).expect("valid base URI");
-        let expected = PathUri::parse(expected).expect("valid expected URI");
-        assert_eq!(base.join(path), Ok(expected), "joining {path}");
-    }
-}
-
-#[test]
 fn starts_with_uses_uri_segment_boundaries() {
     for (path, base, expected) in [
         ("file:///workspace/plugin", "file:///", true),

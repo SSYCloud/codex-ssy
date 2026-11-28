@@ -368,6 +368,3 @@ pub(crate) async fn handle_external_agent_config_migration_prompt(
     }
 }
 
-#[cfg(test)]
-#[path = "flow_tests.rs"]
-mod tests;

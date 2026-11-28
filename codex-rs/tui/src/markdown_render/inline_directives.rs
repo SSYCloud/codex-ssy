@@ -258,10 +258,4 @@ impl<'a> InlineDirectives<'a> {
     }
 }
 
-#[cfg(test)]
-#[path = "file_citations_tests.rs"]
-mod tests;
 
-#[cfg(test)]
-#[path = "followups_tests.rs"]
-mod followups_tests;

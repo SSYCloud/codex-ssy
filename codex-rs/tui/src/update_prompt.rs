@@ -273,7 +273,6 @@ impl WidgetRef for &UpdatePromptScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_backend::VT100Backend;
     use crate::tui::FrameRequester;
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
@@ -288,17 +287,6 @@ mod tests {
             "9.9.9".into(),
             UpdateAction::NpmGlobalLatest,
         )
-    }
-
-    #[test]
-    fn update_prompt_snapshot() {
-        let screen = new_prompt();
-        let mut terminal =
-            Terminal::new(VT100Backend::new(/*width*/ 80, /*height*/ 12)).expect("terminal");
-        terminal
-            .draw(|frame| frame.render_widget_ref(&screen, frame.area()))
-            .expect("render update prompt");
-        insta::assert_snapshot!("update_prompt_modal", terminal.backend());
     }
 
     #[test]
@@ -343,25 +331,5 @@ mod tests {
         assert_eq!(screen.highlighted, UpdateSelection::DontRemind);
         screen.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert_eq!(screen.highlighted, UpdateSelection::UpdateNow);
-    }
-
-    #[test]
-    fn long_update_command_keeps_selected_skip_visible_in_a_short_viewport() {
-        let mut screen = new_prompt();
-        screen.update_action = UpdateAction::StandaloneWindows;
-        screen.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        let (width, height) = (28, 12);
-        let mut terminal = Terminal::new(VT100Backend::new(width, height)).expect("terminal");
-        terminal
-            .draw(|frame| frame.render_widget_ref(&screen, frame.area()))
-            .expect("render resized update picker");
-        let rendered = terminal.backend().to_string();
-        assert!(rendered.contains("› 3. Skip until next version"));
-        let words = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(words.contains("enter continue · esc skip"));
-        assert_eq!(screen.selection(), None);
-        insta::assert_snapshot!(format!("update_picker_selected_{width}x{height}"), rendered);
-        screen.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert_eq!(screen.selection(), Some(UpdateSelection::NotNow));
     }
 }

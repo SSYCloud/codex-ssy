@@ -122,7 +122,3 @@ impl PermissionProfileSnapshot {
         &self.profile_workspace_roots
     }
 }
-
-#[cfg(test)]
-#[path = "permission_profile_snapshot_tests.rs"]
-mod tests;

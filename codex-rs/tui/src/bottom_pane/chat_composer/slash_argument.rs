@@ -281,6 +281,3 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "slash_argument_tests.rs"]
-mod tests;

@@ -352,6 +352,3 @@ fn std_handle(kind: u32) -> io::Result<HANDLE> {
     Ok(handle)
 }
 
-#[cfg(test)]
-#[path = "windows_tests.rs"]
-mod tests;

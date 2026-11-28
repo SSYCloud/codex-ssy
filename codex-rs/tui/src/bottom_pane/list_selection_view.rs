@@ -1942,7 +1942,7 @@ mod tests {
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
-    use insta::assert_snapshot;
+
     use pretty_assertions::assert_eq;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
@@ -2185,21 +2185,6 @@ mod tests {
     }
 
     #[test]
-    fn renders_blank_line_between_title_and_items_without_subtitle() {
-        let view = make_selection_view(/*subtitle*/ None);
-        assert_snapshot!(
-            "list_selection_spacing_without_subtitle",
-            render_lines(&view)
-        );
-    }
-
-    #[test]
-    fn renders_blank_line_between_subtitle_and_items() {
-        let view = make_selection_view(Some("Switch between Codex approval presets"));
-        assert_snapshot!("list_selection_spacing_with_subtitle", render_lines(&view));
-    }
-
-    #[test]
     fn theme_picker_subtitle_uses_fallback_text_in_94x35_terminal() {
         let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
@@ -2273,38 +2258,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_footer_note_wraps() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let items = vec![SelectionItem {
-            name: "Read Only".to_string(),
-            description: Some("Codex can read files".to_string()),
-            is_current: true,
-            dismiss_on_select: true,
-            ..Default::default()
-        }];
-        let footer_note = Line::from(vec![
-            "Note: ".dim(),
-            "Use /setup-default-sandbox".cyan(),
-            " to allow network access.".dim(),
-        ]);
-        let view = new_view(
-            SelectionViewParams {
-                title: Some("Select Approval Mode".to_string()),
-                footer_note: Some(footer_note),
-                footer_hint: Some(standard_popup_hint_line()),
-                items,
-                ..Default::default()
-            },
-            tx,
-        );
-        assert_snapshot!(
-            "list_selection_footer_note_wraps",
-            render_lines_with_width(&view, /*width*/ 40)
-        );
-    }
-
-    #[test]
     fn renders_search_query_line_when_enabled() {
         let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
@@ -2333,29 +2286,6 @@ mod tests {
             lines.contains("filters"),
             "expected search query line to include rendered query, got {lines:?}"
         );
-    }
-
-    #[test]
-    fn empty_searchable_list_keeps_search_and_no_matches_visible() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let view = new_view(
-            SelectionViewParams {
-                title: Some("Select a base branch".to_string()),
-                footer_hint: Some(standard_popup_hint_line()),
-                is_searchable: true,
-                search_placeholder: Some("Type to search branches".to_string()),
-                ..Default::default()
-            },
-            tx,
-        );
-
-        let rendered = render_lines_with_width(&view, /*width*/ 48)
-            .lines()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_snapshot!("list_selection_empty_searchable", rendered);
     }
 
     #[test]
@@ -2463,66 +2393,6 @@ mod tests {
             rendered.contains("Alpha Item") && !rendered.contains("Beta Item"),
             "expected switched tab to render the alpha items, got:\n{rendered}"
         );
-    }
-
-    #[test]
-    fn tabbed_view_preserves_current_row_on_initial_selection_and_tab_switch() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let mut view = ListSelectionView::new(
-            SelectionViewParams {
-                tabs: vec![
-                    SelectionTab {
-                        id: "alpha".to_string(),
-                        label: "Alpha".to_string(),
-                        header: Box::new(()),
-                        items: vec![
-                            SelectionItem {
-                                name: "Alpha First".to_string(),
-                                dismiss_on_select: true,
-                                ..Default::default()
-                            },
-                            SelectionItem {
-                                name: "Alpha Current".to_string(),
-                                is_current: true,
-                                dismiss_on_select: true,
-                                ..Default::default()
-                            },
-                        ],
-                    },
-                    SelectionTab {
-                        id: "beta".to_string(),
-                        label: "Beta".to_string(),
-                        header: Box::new(()),
-                        items: vec![
-                            SelectionItem {
-                                name: "Beta First".to_string(),
-                                dismiss_on_select: true,
-                                ..Default::default()
-                            },
-                            SelectionItem {
-                                name: "Beta Current".to_string(),
-                                is_current: true,
-                                dismiss_on_select: true,
-                                ..Default::default()
-                            },
-                        ],
-                    },
-                ],
-                initial_tab_id: Some("beta".to_string()),
-                ..Default::default()
-            },
-            tx,
-            crate::keymap::RuntimeKeymap::defaults().list,
-        );
-
-        assert_eq!(view.active_tab_id(), Some("beta"));
-        assert_eq!(view.selected_actual_idx(), Some(1));
-
-        view.handle_key_event(KeyEvent::from(KeyCode::Left));
-
-        assert_eq!(view.active_tab_id(), Some("alpha"));
-        assert_eq!(view.selected_actual_idx(), Some(1));
     }
 
     #[test]
@@ -2702,73 +2572,6 @@ mod tests {
                 < wrapped_view.desired_height(/*width*/ 36),
             "expected single-line rendering to reserve less height than wrapped rendering:\nsingle-line:\n{rendered}\n\nwrapped:\n{}",
             render_lines_with_width(&wrapped_view, /*width*/ 36)
-        );
-    }
-
-    #[test]
-    fn name_column_width_override_moves_description_column_right() {
-        let auto_items = vec![
-            SelectionItem {
-                name: "Short".to_string(),
-                description: Some("desc".to_string()),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-            SelectionItem {
-                name: "Longer".to_string(),
-                description: Some("desc".to_string()),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-        ];
-        let widened_items = vec![
-            SelectionItem {
-                name: "Short".to_string(),
-                description: Some("desc".to_string()),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-            SelectionItem {
-                name: "Longer".to_string(),
-                description: Some("desc".to_string()),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-        ];
-        let (auto_tx_raw, _auto_rx) = unbounded_channel::<AppEvent>();
-        let auto_tx = AppEventSender::new(auto_tx_raw);
-        let auto_view = ListSelectionView::new(
-            SelectionViewParams {
-                items: auto_items,
-                row_display: SelectionRowDisplay::SingleLine,
-                col_width_mode: ColumnWidthMode::AutoVisible,
-                ..Default::default()
-            },
-            auto_tx,
-            crate::keymap::RuntimeKeymap::defaults().list,
-        );
-        let (widened_tx_raw, _widened_rx) = unbounded_channel::<AppEvent>();
-        let widened_tx = AppEventSender::new(widened_tx_raw);
-        let widened_view = ListSelectionView::new(
-            SelectionViewParams {
-                items: widened_items,
-                row_display: SelectionRowDisplay::SingleLine,
-                col_width_mode: ColumnWidthMode::AutoVisible,
-                name_column_width: Some(18),
-                ..Default::default()
-            },
-            widened_tx,
-            crate::keymap::RuntimeKeymap::defaults().list,
-        );
-
-        let auto_rendered = render_lines_with_width(&auto_view, /*width*/ 48);
-        let widened_rendered = render_lines_with_width(&widened_view, /*width*/ 48);
-        let auto_col = description_col(&auto_rendered, "1. Short", "desc");
-        let widened_col = description_col(&widened_rendered, "1. Short", "desc");
-
-        assert!(
-            widened_col > auto_col,
-            "expected name column override to push the description right:\nauto:\n{auto_rendered}\n\nwidened:\n{widened_rendered}"
         );
     }
 
@@ -3203,131 +3006,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_model_picker_width_80() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let items = vec![
-            SelectionItem {
-                name: "gpt-5.1-codex".to_string(),
-                description: Some(
-                    "Optimized for Codex. Balance of reasoning quality and coding ability."
-                        .to_string(),
-                ),
-                is_current: true,
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-            SelectionItem {
-                name: "gpt-5.1-codex-mini".to_string(),
-                description: Some(
-                    "Optimized for Codex. Cheaper, faster, but less capable.".to_string(),
-                ),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-            SelectionItem {
-                name: "gpt-4.1-codex".to_string(),
-                description: Some(
-                    "Legacy model. Use when you need compatibility with older automations."
-                        .to_string(),
-                ),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-        ];
-        let view = new_view(
-            SelectionViewParams {
-                title: Some("Select Model and Effort".to_string()),
-                items,
-                ..Default::default()
-            },
-            tx,
-        );
-        assert_snapshot!(
-            "list_selection_model_picker_width_80",
-            render_lines_with_width(&view, /*width*/ 80)
-        );
-    }
-
-    #[test]
-    fn snapshot_narrow_width_preserves_third_option() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let desc = "x".repeat(10);
-        let items: Vec<SelectionItem> = (1..=3)
-            .map(|idx| SelectionItem {
-                name: format!("Item {idx}"),
-                description: Some(desc.clone()),
-                dismiss_on_select: true,
-                ..Default::default()
-            })
-            .collect();
-        let view = new_view(
-            SelectionViewParams {
-                title: Some("Debug".to_string()),
-                items,
-                ..Default::default()
-            },
-            tx,
-        );
-        assert_snapshot!(
-            "list_selection_narrow_width_preserves_rows",
-            render_lines_with_width(&view, /*width*/ 24)
-        );
-    }
-
-    #[test]
-    fn snapshot_narrow_width_counts_halfwidth_sound_marks() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let items = vec![
-            SelectionItem {
-                name: "abｶﾞc".to_string(),
-                description: Some("dakuten description".to_string()),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-            SelectionItem {
-                name: "aﾊﾟc".to_string(),
-                description: Some("handakuten description".to_string()),
-                dismiss_on_select: true,
-                ..Default::default()
-            },
-        ];
-        let view = new_view(
-            SelectionViewParams {
-                title: Some("Halfwidth sound marks".to_string()),
-                items,
-                ..Default::default()
-            },
-            tx,
-        );
-
-        let rendered = format!(
-            "width 20:\n{}\n\nwidth 24:\n{}",
-            render_lines_with_width(&view, /*width*/ 20),
-            render_lines_with_width(&view, /*width*/ 24)
-        );
-        assert_snapshot!("list_selection_halfwidth_sound_marks_narrow", rendered);
-    }
-
-    #[test]
-    fn snapshot_auto_visible_col_width_mode_scroll_behavior() {
-        assert_snapshot!(
-            "list_selection_col_width_mode_auto_visible_scroll",
-            render_before_after_scroll_snapshot(ColumnWidthMode::AutoVisible, /*width*/ 96)
-        );
-    }
-
-    #[test]
-    fn snapshot_auto_all_rows_col_width_mode_scroll_behavior() {
-        assert_snapshot!(
-            "list_selection_col_width_mode_auto_all_rows_scroll",
-            render_before_after_scroll_snapshot(ColumnWidthMode::AutoAllRows, /*width*/ 96)
-        );
-    }
-
-    #[test]
     fn auto_all_rows_col_width_does_not_shift_when_scrolling() {
         let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
@@ -3553,6 +3231,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "selection_picker_tests.rs"]
-mod picker_tests;

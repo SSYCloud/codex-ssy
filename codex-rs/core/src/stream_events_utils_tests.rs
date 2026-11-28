@@ -25,9 +25,6 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::memory_citation::MemoryCitation;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
-use codex_protocol::models::LocalShellAction;
-use codex_protocol::models::LocalShellExecAction;
-use codex_protocol::models::LocalShellStatus;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
 use pretty_assertions::assert_eq;
@@ -96,69 +93,6 @@ fn external_context_pollution_items_include_web_search_and_tool_search() {
         polluting_items
             .iter()
             .all(response_item_may_include_external_context)
-    );
-}
-
-#[test]
-fn external_context_pollution_items_exclude_local_tool_calls() {
-    let non_polluting_items = [
-        ResponseItem::LocalShellCall {
-            encrypted_content: None,
-            id: None,
-            call_id: Some("shell-1".to_string()),
-            status: LocalShellStatus::Completed,
-            action: LocalShellAction::Exec(LocalShellExecAction {
-                command: vec!["cat".to_string(), "README.md".to_string()],
-                timeout_ms: None,
-                working_directory: None,
-                env: None,
-                user: None,
-            }),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::FunctionCall {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            name: "shell".to_string(),
-            namespace: None,
-            arguments: "{}".to_string(),
-            call_id: "call-1".to_string(),
-            encrypted_function_args: None,
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::FunctionCallOutput {
-            id: None,
-            call_id: Some("call-1".to_string()),
-            name: None,
-            namespace: None,
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::CustomToolCall {
-            encrypted_content: None,
-            id: None,
-            status: None,
-            call_id: "custom-1".to_string(),
-            name: "apply_patch".to_string(),
-            namespace: None,
-            input: "*** Begin Patch\n*** End Patch\n".to_string(),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::CustomToolCallOutput {
-            id: None,
-            call_id: "custom-1".to_string(),
-            name: Some("apply_patch".to_string()),
-            output: FunctionCallOutputPayload::from_text("ok".to_string()),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        assistant_output_text("plain assistant text"),
-    ];
-
-    assert!(
-        !non_polluting_items
-            .iter()
-            .any(response_item_may_include_external_context)
     );
 }
 

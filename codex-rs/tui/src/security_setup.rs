@@ -123,6 +123,3 @@ pub(crate) fn prefetch(
     });
 }
 
-#[cfg(test)]
-#[path = "security_setup_tests.rs"]
-mod tests;

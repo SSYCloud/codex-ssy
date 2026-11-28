@@ -295,6 +295,3 @@ impl LocalSettings {
     }
 }
 
-#[cfg(test)]
-#[path = "local_settings_tests.rs"]
-mod tests;

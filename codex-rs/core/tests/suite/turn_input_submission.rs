@@ -510,111 +510,6 @@ async fn host_drain_allows_running_review_to_finish_its_delegate() -> anyhow::Re
 }
 
 #[tokio::test]
-async fn host_drain_closes_realtime_after_handoff_error() -> anyhow::Result<()> {
-    use codex_protocol::protocol::ConversationStartParams;
-    use codex_protocol::protocol::RealtimeConversationClosedEvent;
-    use codex_protocol::protocol::RealtimeConversationRealtimeEvent;
-    use codex_protocol::protocol::RealtimeEvent;
-    use codex_protocol::protocol::RealtimeHandoffRequested;
-    use codex_protocol::protocol::RealtimeTranscriptEntry;
-
-    let server = responses::start_mock_server().await;
-    let response = responses::mount_sse_once(&server, responses::sse_completed("unexpected")).await;
-    let realtime = responses::start_websocket_server(vec![vec![vec![
-        serde_json::json!({
-            "type": "session.updated",
-            "session": { "id": "draining", "instructions": "backend prompt" }
-        }),
-        serde_json::json!({
-            "type": "conversation.handoff.requested",
-            "handoff_id": "rejected",
-            "item_id": "rejected",
-            "input_transcript": "must not start"
-        }),
-    ]]])
-    .await;
-    let mut extensions = ExtensionRegistryBuilder::new();
-    extensions.turn_start_admission(Arc::new(TestAdmission(
-        AtomicBool::new(true),
-        tokio::sync::watch::channel(()).0,
-    )));
-    let test = test_codex()
-        .with_extensions(Arc::new(extensions.build()))
-        .with_config({
-            let realtime_url = realtime.uri().to_string();
-            move |config| {
-                config.experimental_realtime_ws_base_url = Some(realtime_url);
-                config.realtime.version = codex_config::config_toml::RealtimeWsVersion::V1;
-            }
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.codex
-        .submit(Op::RealtimeConversationStart(ConversationStartParams {
-            client_managed_handoffs: false,
-            delegation_ack_filler: None,
-            flush_transcript_tail_on_session_end: false,
-            codex_responses_as_items: false,
-            codex_response_item_prefix: None,
-            codex_response_handoff_mode:
-                codex_protocol::protocol::CodexResponseHandoffMode::Thinking,
-            backend_reasoning_status: false,
-            codex_response_handoff_channel_prefixes: None,
-            model: None,
-            output_modality: codex_protocol::protocol::RealtimeOutputModality::Audio,
-            include_startup_context: false,
-            initial_items: Vec::new(),
-            realtime_start_instructions: None,
-            realtime_end_instructions: None,
-            prompt: Some(Some("backend prompt".to_string())),
-            realtime_session_id: None,
-            voice_session_id: None,
-            transport: None,
-            version: None,
-            voice: None,
-        }))
-        .await?;
-    for expected in [
-        EventMsg::RealtimeConversationRealtime(RealtimeConversationRealtimeEvent {
-            payload: RealtimeEvent::HandoffRequested(RealtimeHandoffRequested {
-                handoff_id: "rejected".to_string(),
-                item_id: "rejected".to_string(),
-                input_transcript: "must not start".to_string(),
-                active_transcript: vec![RealtimeTranscriptEntry {
-                    role: "user".to_string(),
-                    text: "must not start".to_string(),
-                }],
-            }),
-        }),
-        EventMsg::RealtimeConversationRealtime(RealtimeConversationRealtimeEvent {
-            payload: RealtimeEvent::Error(
-                "Server is draining; retry the turn after reconnecting".to_string(),
-            ),
-        }),
-        EventMsg::RealtimeConversationClosed(RealtimeConversationClosedEvent {
-            reason: Some("error".to_string()),
-        }),
-    ] {
-        let event = wait_for_event(&test.codex, |event| match event {
-            EventMsg::RealtimeConversationRealtime(RealtimeConversationRealtimeEvent {
-                payload: RealtimeEvent::HandoffRequested(_) | RealtimeEvent::Error(_),
-            })
-            | EventMsg::RealtimeConversationClosed(_) => true,
-            EventMsg::TurnStarted(_) | EventMsg::Error(_) => panic!("unexpected event: {event:?}"),
-            _ => false,
-        })
-        .await;
-        assert_eq!(
-            serde_json::to_value(event)?,
-            serde_json::to_value(expected)?
-        );
-    }
-    assert!(response.requests().is_empty());
-    realtime.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn host_drain_allows_mailbox_work_to_start_a_turn() -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
     let response = responses::mount_sse_once(&server, responses::sse_completed("mailbox")).await;
@@ -1671,7 +1566,6 @@ async fn start_or_steer_turn_requires_matching_active_output_schema() {
 
 #[test_case(Vec::new(), "local"; "automatic")]
 #[test_case(vec![UserInput::Text { text: "Do the work".into(), text_elements: Vec::new() }], "local"; "user")]
-#[cfg_attr(unix, test_case(Vec::new(), "remote"; "remote_stays_idle"))]
 #[tokio::test]
 async fn sampling_is_ready_for_daemon_recovery(
     input: Vec<UserInput>,

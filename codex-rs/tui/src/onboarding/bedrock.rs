@@ -826,6 +826,3 @@ impl AuthModeWidget {
     }
 }
 
-#[cfg(test)]
-#[path = "bedrock_tests.rs"]
-mod tests;

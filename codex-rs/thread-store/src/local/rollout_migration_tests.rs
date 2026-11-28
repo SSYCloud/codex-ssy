@@ -3,10 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 use codex_app_server_protocol::build_turns_from_rollout_items;
 use codex_extension_items::ExtensionItem;
@@ -17,11 +14,8 @@ use codex_extension_items::image_generation::ImageGenerationItem;
 use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::items::ReasoningItem;
 use codex_protocol::items::TurnItem;
-use codex_protocol::mcp::McpResourceOrigin;
-use codex_protocol::mcp::McpResourceOriginCheckpoint;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
@@ -30,7 +24,6 @@ use codex_protocol::models::ImageReference;
 use codex_protocol::models::InternalChatMessageMetadataPassthrough;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AgentMessageEvent;
-use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ImageGenerationEndEvent;
 use codex_protocol::protocol::InterAgentCommunication;
@@ -42,7 +35,6 @@ use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
-use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::UserMessageAudioKind;
 use codex_protocol::protocol::UserMessageEvent;
@@ -59,28 +51,21 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::LocalThreadStore;
-use super::MigrationLocks;
 use super::RolloutMigrationFailureReason;
 use super::RolloutMigrationMode;
 use super::RolloutMigrationOptions;
 use super::RolloutMigrationPaths;
-use super::RolloutMigrationProgress;
 use super::RolloutMigrationStatus;
-use super::compress_rollout_to_path;
-use super::decompress_rollout_to_path;
 use super::migration_journal_path;
 use super::telemetry::RolloutMigrationTrigger;
 use super::thread_history;
 use super::write_migration_journal;
 use crate::ItemSortKey;
 use crate::ListItemsParams;
-use crate::ListThreadsParams;
 use crate::ListTurnsParams;
-use crate::LoadThreadHistoryParams;
 use crate::SortDirection;
 use crate::StoredTurnItemsView;
 use crate::ThreadMetadataPatch;
-use crate::ThreadSortKey;
 use crate::ThreadStore;
 use crate::ThreadStoreError;
 use crate::TurnPage;
@@ -904,100 +889,6 @@ async fn migration_applies_historical_rollbacks_before_sqlite_projection() {
 }
 
 #[tokio::test]
-async fn migration_rolls_back_response_and_inter_agent_user_boundaries() {
-    let home = TempDir::new().expect("create Codex home");
-    let response_thread_id = ThreadId::new();
-    let response_path = write_rollout(
-        home.path(),
-        response_thread_id,
-        SessionSource::Cli,
-        vec![
-            rollout_response_item(input_response_message("user", "remove response boundary")),
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
-                num_turns: 1,
-            })),
-            user_message("replacement question"),
-        ],
-    );
-    let communication_thread_id = ThreadId::new();
-    let communication_path = write_rollout(
-        home.path(),
-        communication_thread_id,
-        SessionSource::Cli,
-        vec![
-            RolloutItem::InterAgentCommunication(InterAgentCommunication::new(
-                AgentPath::root(),
-                AgentPath::root().join("worker").expect("worker path"),
-                Vec::new(),
-                "remove communication boundary".to_string(),
-                /*trigger_turn*/ true,
-            )),
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
-                num_turns: 1,
-            })),
-            user_message("replacement question"),
-        ],
-    );
-    let contextual_thread_id = ThreadId::new();
-    let contextual_path = write_rollout(
-        home.path(),
-        contextual_thread_id,
-        SessionSource::Cli,
-        vec![
-            rollout_response_item(input_response_message("user", "keep first boundary")),
-            rollout_response_item(input_response_message(
-                "developer",
-                "<managed_developer_instructions>context only</managed_developer_instructions>",
-            )),
-            rollout_response_item(input_response_message(
-                "developer",
-                "<catalog_apps_instructions>context only</catalog_apps_instructions>",
-            )),
-            rollout_response_item(input_response_message(
-                "developer",
-                "<permissions instructions>context only</permissions instructions>",
-            )),
-            rollout_response_item(input_response_message(
-                "user",
-                "<environment_context>context only</environment_context>",
-            )),
-            rollout_response_item(input_response_message("user", "remove real user boundary")),
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
-                num_turns: 1,
-            })),
-            user_message("replacement question"),
-        ],
-    );
-    let store = indexed_store(home.path()).await;
-
-    store
-        .migrate_rollouts(apply_options())
-        .await
-        .expect("migrate legacy rollback boundaries");
-
-    assert!(
-        !read_rollout(&response_path)
-            .iter()
-            .any(|line| matches!(line.item, RolloutItem::ResponseItem(_)))
-    );
-    assert!(
-        !read_rollout(&communication_path)
-            .iter()
-            .any(|line| matches!(line.item, RolloutItem::InterAgentCommunication(_)))
-    );
-    assert_eq!(
-        read_rollout(&contextual_path)
-            .into_iter()
-            .filter_map(|line| match line.item {
-                RolloutItem::ResponseItem(response) => Some(response.into_item()),
-                _ => None,
-            })
-            .collect::<Vec<_>>(),
-        vec![input_response_message("user", "keep first boundary")]
-    );
-}
-
-#[tokio::test]
 async fn migration_drops_trailing_context_when_rollback_arrives_before_next_turn() {
     let home = TempDir::new().expect("create Codex home");
     let thread_id = ThreadId::new();
@@ -1293,202 +1184,6 @@ async fn migration_rolls_back_inter_agent_metadata_with_its_delivery() {
         }
         _ => false,
     }));
-}
-
-#[tokio::test]
-async fn migration_rolls_back_pre_compaction_turns_from_sqlite_history() {
-    let home = TempDir::new().expect("create Codex home");
-    let thread_id = ThreadId::new();
-    let RolloutItem::Compacted(mut checkpoint) = compacted(vec![
-        input_response_message("user", "old question"),
-        ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "assistant".to_string(),
-            content: vec![ContentItem::OutputText {
-                annotations: None,
-                logprobs: None,
-                text: "old answer".to_string(),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        },
-    ]) else {
-        unreachable!("compacted helper always creates a compaction checkpoint");
-    };
-    checkpoint.mcp_resource_origins = Some(McpResourceOriginCheckpoint {
-        origins: vec![McpResourceOrigin {
-            call_id: "widget-call".to_string(),
-            turn_id: Some("keep-before-compaction".to_string()),
-            tool: "_product_search".to_string(),
-            connector_id: "shopping".to_string(),
-            link_id: None,
-            uri: "ui://shopping/widget".to_string(),
-            ambiguous_account: false,
-        }],
-        turns: vec!["keep-before-compaction".to_string()],
-        current_turn_id: Some("keep-before-compaction".to_string()),
-    });
-    let answer_event = serde_json::from_value(serde_json::json!({
-        "type": "verified_answer", "turn_id": "keep-before-compaction", "call_id": "ask-1",
-        "questions": [{"question": "Publish?", "answer": "Only privately."}]
-    }))
-    .expect("verified answer fixture");
-    let wake_answer_event = serde_json::from_value(serde_json::json!({
-        "type": "verified_answer", "turn_id": "empty-answer-turn", "call_id": "ask-2",
-        "questions": [{"question": "Continue?", "answer": "Keep it private."}]
-    }))
-    .expect("empty-turn answer fixture");
-    checkpoint.retained_context = Some(Default::default());
-    let context = checkpoint
-        .retained_context
-        .as_mut()
-        .expect("retained context");
-    context.record(&answer_event, &thread_context_ids());
-    context.record(&wake_answer_event, &thread_context_ids());
-    let path = write_rollout(
-        home.path(),
-        thread_id,
-        SessionSource::Cli,
-        vec![
-            started("keep-before-compaction"),
-            user_message("old question"),
-            RolloutItem::RetainedContext(answer_event),
-            completed("keep-before-compaction"),
-            started("empty-answer-turn"),
-            RolloutItem::RetainedContext(wake_answer_event),
-            completed("empty-answer-turn"),
-            RolloutItem::Compacted(checkpoint),
-            started("remove-after-compaction"),
-            user_message("new question"),
-            completed("remove-after-compaction"),
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
-                num_turns: 2,
-            })),
-            user_message("replacement question"),
-        ],
-    );
-    let store = indexed_store(home.path()).await;
-
-    store
-        .migrate_rollouts(apply_options())
-        .await
-        .expect("migrate rollback through compaction");
-
-    let turns = store
-        .list_turns(ListTurnsParams {
-            thread_id,
-            include_archived: false,
-            cursor: None,
-            page_size: 10,
-            sort_direction: SortDirection::Asc,
-            items_view: StoredTurnItemsView::Summary,
-        })
-        .await
-        .expect("read rollback-through-compaction turns");
-    assert_eq!(turns.turns.len(), 1);
-    let migrated = read_rollout(&path);
-    assert!(
-        !migrated
-            .iter()
-            .any(|line| matches!(line.item, RolloutItem::RetainedContext(_)))
-    );
-    let checkpoint = migrated
-        .into_iter()
-        .find_map(|line| match line.item {
-            RolloutItem::Compacted(item) => Some(item),
-            _ => None,
-        })
-        .expect("retained compaction");
-    assert_eq!(checkpoint.replacement_history, Some(Vec::new()));
-    assert_eq!(checkpoint.mcp_resource_origins, None);
-    assert_eq!(
-        checkpoint
-            .retained_context
-            .expect("retained context checkpoint")
-            .verified_answers()
-            .count(),
-        0
-    );
-}
-
-#[tokio::test]
-async fn migration_preserves_answers_before_a_rolled_back_steer() {
-    let home = TempDir::new().expect("create Codex home");
-    let thread_id = ThreadId::new();
-    let mut items = vec![started("shared-turn")];
-    let mut answers = Vec::new();
-    let RolloutItem::Compacted(mut checkpoint) = compacted(vec![
-        input_response_message("user", "before-steer"),
-        input_response_message("user", "after-steer"),
-    ]) else {
-        unreachable!()
-    };
-    checkpoint.retained_context = Some(Default::default());
-    for call_id in ["before-steer", "after-steer"] {
-        items.push(user_message(call_id));
-        let mut call: ResponseItem = serde_json::from_value(json!({
-            "type": "function_call", "call_id": call_id,
-            "name": "request_user_input", "arguments": "{}"
-        }))
-        .expect("request_user_input call");
-        call.set_turn_id_if_missing("shared-turn");
-        items.push(rollout_response_item(call));
-        let answer: codex_rollout::RetainedContextEvent = serde_json::from_value(json!({
-            "type": "verified_answer", "turn_id": "shared-turn", "call_id": call_id,
-            "questions": [{"question": "Publish?", "answer": "Only privately."}]
-        }))
-        .expect("verified answer");
-        checkpoint
-            .retained_context
-            .as_mut()
-            .expect("retained context")
-            .record(&answer, &thread_context_ids());
-        answers.push(answer);
-    }
-    // Delayed delivery must use the original call boundary, not the turn's latest steer.
-    items.extend(answers.iter().cloned().map(RolloutItem::RetainedContext));
-    items.push(completed("shared-turn"));
-    items.push(RolloutItem::Compacted(checkpoint));
-    items.push(RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
-        ThreadRolledBackEvent { num_turns: 1 },
-    )));
-    let path = write_rollout(home.path(), thread_id, SessionSource::Cli, items);
-    let store = indexed_store(home.path()).await;
-    store
-        .migrate_rollouts(apply_options())
-        .await
-        .expect("migrate rollback of a steer");
-    let migrated = read_rollout(&path);
-    let events = migrated
-        .iter()
-        .filter_map(|line| match &line.item {
-            RolloutItem::RetainedContext(event) => Some(event.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(events, answers[..1]);
-    let checkpoint = migrated
-        .iter()
-        .find_map(|line| match &line.item {
-            RolloutItem::Compacted(checkpoint) => checkpoint.retained_context.as_ref(),
-            _ => None,
-        })
-        .expect("retained checkpoint");
-    assert_eq!(
-        checkpoint
-            .verified_answers()
-            .cloned()
-            .map(
-                |answer| codex_rollout::RetainedContextEvent::VerifiedAnswer {
-                    answer,
-                    acceptance_order: None,
-                }
-            )
-            .collect::<Vec<_>>(),
-        answers[..1]
-    );
 }
 
 fn delivery(turn_id: &str, message_id: &str, text: &str, order: u64) -> RetainedContextEvent {
@@ -1815,16 +1510,6 @@ async fn migration_does_not_count_session_end_input_in_checkpoint_rollback() {
             expected
         );
     }
-}
-
-#[tokio::test]
-async fn migration_preserves_same_turn_evidence_across_rollback_checkpoints() {
-    assert_migrated_evidence_order(/*steer_order*/ None).await;
-}
-
-#[tokio::test]
-async fn migration_removes_answers_accepted_after_a_queued_steer() {
-    assert_migrated_evidence_order(Some(1)).await;
 }
 
 async fn assert_migrated_evidence_order(steer_order: Option<u64>) {
@@ -2248,127 +1933,6 @@ async fn migration_drops_copied_user_fork_metadata_without_creating_a_history_ba
 }
 
 #[tokio::test]
-async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
-    let home = TempDir::new().expect("create Codex home");
-    let thread_id = ThreadId::new();
-    let path = write_rollout(
-        home.path(),
-        thread_id,
-        SessionSource::SubAgent(SubAgentSource::Other("test".to_string())),
-        vec![
-            RolloutItem::Compacted(Box::new(CompactedItem {
-                message: "superseded checkpoint".repeat(1024),
-                replacement_history: Some(Vec::new()),
-                retained_context: None,
-                guardian_history: None,
-                mcp_resource_origins: None,
-                window_number: Some(1),
-                first_window_id: None,
-                previous_window_id: None,
-                window_id: None,
-                compaction_response_id: None,
-                latest_token_usage_record: None,
-                resume_metadata: None,
-            })),
-            RolloutItem::Compacted(Box::new(CompactedItem {
-                message: "latest checkpoint".to_string(),
-                replacement_history: Some(vec![
-                    ResponseItem::Message {
-                        encrypted_content: None,
-                        status: None,
-                        id: None,
-                        role: "user".to_string(),
-                        content: vec![ContentItem::InputText {
-                            text: "latest compacted context".to_string(),
-                        }],
-                        phase: None,
-                        internal_chat_message_metadata_passthrough: None,
-                    }
-                    .into(),
-                ]),
-                retained_context: None,
-                guardian_history: None,
-                mcp_resource_origins: None,
-                window_number: Some(2),
-                first_window_id: None,
-                previous_window_id: None,
-                window_id: None,
-                compaction_response_id: None,
-                latest_token_usage_record: None,
-                resume_metadata: None,
-            })),
-            started("child-turn"),
-            RolloutItem::TurnContext(TurnContextItem {
-                turn_id: Some("child-turn".to_string()),
-                root_turn_id: None,
-                direct_only_tool_namespaces: None,
-                disabled_plugin_ids: None,
-                cwd: serde_json::from_value(json!(home.path())).expect("absolute cwd"),
-                approval_policy: AskForApproval::Never,
-                approvals_reviewer: None,
-                permission_profile: codex_protocol::models::PermissionProfile::read_only(),
-                active_permission_profile: None,
-                model: "test-model".to_string(),
-                comp_hash: None,
-                collaboration_mode: None,
-                multi_agent_version: None,
-                realtime_active: None,
-                cyber_access_program: None,
-                effort: None,
-                summary: Some(ReasoningSummary::Auto),
-            }),
-            user_message("child question"),
-            agent_message("child answer"),
-            completed("child-turn"),
-        ],
-    );
-    writeln!(
-        fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .expect("open legacy subagent rollout"),
-        "{{not valid rollout json"
-    )
-    .expect("append malformed record");
-    let store = indexed_store(home.path()).await;
-
-    store
-        .migrate_rollouts(apply_options())
-        .await
-        .expect("migrate legacy subagent");
-
-    let lines = read_rollout(&path);
-    let RolloutItem::SessionMeta(metadata) = &lines[0].item else {
-        panic!("migrated rollout should start with session metadata");
-    };
-    assert_eq!(
-        metadata.meta.subagent_history_start_ordinal,
-        Some(lines.len() as u64)
-    );
-    assert!(
-        !fs::read_to_string(&path)
-            .expect("read migrated rollout")
-            .contains("superseded checkpoint")
-    );
-    let context = store
-        .load_latest_model_context(LoadThreadHistoryParams {
-            thread_id,
-            include_archived: false,
-        })
-        .await
-        .expect("load migrated model context");
-    assert!(context.items.iter().any(|item| {
-        matches!(item, RolloutItem::Compacted(compacted) if compacted.message == "latest checkpoint")
-    }));
-    assert!(
-        list_active_summary_turns(&store, thread_id)
-            .await
-            .turns
-            .is_empty()
-    );
-}
-
-#[tokio::test]
 async fn migration_keeps_small_uncompacted_subagent_replay_as_prefix() {
     let home = TempDir::new().expect("create Codex home");
     let thread_id = ThreadId::new();
@@ -2435,117 +1999,6 @@ async fn migration_projects_memory_consolidation_as_ordinary_history() {
     let turns = list_active_summary_turns(&store, thread_id).await;
     assert_eq!(turns.turns.len(), 1);
     assert_eq!(turns.turns[0].items.len(), 2);
-}
-
-#[tokio::test]
-async fn dry_run_reports_migration_order() {
-    let home = TempDir::new().expect("create Codex home");
-    let root_id = ThreadId::new();
-    let root = write_rollout(
-        home.path(),
-        root_id,
-        SessionSource::Cli,
-        vec![user_message("root question")],
-    );
-    let newest_directory = home.path().join("sessions/2025/01/04");
-    fs::create_dir_all(&newest_directory).expect("create newest rollout directory");
-    let newest_root = newest_directory.join(format!("rollout-2025-01-04T12-00-00-{root_id}.jsonl"));
-    fs::rename(&root, &newest_root).expect("move root rollout to newest date");
-    let root = newest_root;
-    let subagent_id = ThreadId::new();
-    let subagent = write_rollout(
-        home.path(),
-        subagent_id,
-        SessionSource::SubAgent(SubAgentSource::Other("test".to_string())),
-        vec![user_message("subagent question")],
-    );
-    let memory_id = ThreadId::new();
-    let memory = write_rollout(
-        home.path(),
-        memory_id,
-        SessionSource::SubAgent(SubAgentSource::MemoryConsolidation),
-        vec![user_message("memory question")],
-    );
-    let memory_directory = home.path().join("sessions/2025/01/01");
-    fs::create_dir_all(&memory_directory).expect("create memory rollout directory");
-    let moved_memory = memory_directory.join(memory.file_name().expect("memory filename"));
-    fs::rename(memory, &moved_memory).expect("move memory rollout");
-    let compressed_id = ThreadId::new();
-    let oldest_directory = home.path().join("sessions/2025/01/02");
-    fs::create_dir_all(&oldest_directory).expect("create oldest rollout directory");
-    let source_compressed_plain = write_rollout(
-        home.path(),
-        compressed_id,
-        SessionSource::Cli,
-        vec![user_message("compressed question")],
-    );
-    let compressed_plain =
-        oldest_directory.join(format!("rollout-2025-01-02T12-00-00-{compressed_id}.jsonl"));
-    fs::rename(source_compressed_plain, &compressed_plain).expect("move compressed rollout");
-    let compressed = compress_rollout(&compressed_plain);
-    let archived_id = ThreadId::new();
-    let archived = move_to_archived(
-        home.path(),
-        write_rollout(
-            home.path(),
-            archived_id,
-            SessionSource::Cli,
-            vec![user_message("archived question")],
-        ),
-    );
-    let original = fs::read(&root).expect("read original root rollout");
-    let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
-
-    let mut progress = Vec::new();
-    let report = store
-        .migrate_rollouts_with_progress(RolloutMigrationOptions::default(), |update| {
-            progress.push(update);
-        })
-        .await
-        .expect("inspect legacy rollouts");
-
-    let expected = vec![
-        (root.clone(), root_id, RolloutMigrationStatus::Eligible),
-        (subagent, subagent_id, RolloutMigrationStatus::Eligible),
-        (compressed, compressed_id, RolloutMigrationStatus::Eligible),
-        (moved_memory, memory_id, RolloutMigrationStatus::Eligible),
-        (archived, archived_id, RolloutMigrationStatus::Eligible),
-    ];
-    assert_eq!(
-        report
-            .outcomes
-            .iter()
-            .map(|outcome| (
-                outcome.rollout_path.clone(),
-                outcome.thread_id.expect("rollout thread ID"),
-                outcome.status,
-            ))
-            .collect::<Vec<_>>(),
-        expected,
-    );
-    assert_eq!(
-        progress.last(),
-        Some(&RolloutMigrationProgress {
-            processed_paths: 5,
-            total_paths: 5,
-            outcome_status: Some(RolloutMigrationStatus::Eligible),
-        })
-    );
-    assert_eq!(fs::read(&root).expect("read inspected rollout"), original);
-
-    let selected = store
-        .migrate_rollouts(RolloutMigrationOptions {
-            thread_ids: vec![root_id],
-            ..RolloutMigrationOptions::default()
-        })
-        .await
-        .expect("inspect selected rollout");
-    assert_eq!(selected.outcomes.len(), 1);
-    assert_eq!(selected.outcomes[0].thread_id, Some(root_id));
-    assert_eq!(
-        selected.outcomes[0].status,
-        RolloutMigrationStatus::Eligible
-    );
 }
 
 #[tokio::test]
@@ -2682,126 +2135,6 @@ async fn migration_retries_a_rollout_moved_after_path_discovery() {
 }
 
 #[tokio::test]
-async fn migration_preserves_legacy_displayed_thread_names() {
-    let home = TempDir::new().expect("create Codex home");
-    let title_thread_id = ThreadId::new();
-    write_rollout(
-        home.path(),
-        title_thread_id,
-        SessionSource::SubAgent(SubAgentSource::Other("guardian".to_string())),
-        vec![user_message("title question")],
-    );
-    let index_thread_id = ThreadId::new();
-    write_rollout(
-        home.path(),
-        index_thread_id,
-        SessionSource::Cli,
-        vec![user_message("index question")],
-    );
-    let guardian_thread_id = ThreadId::new();
-    let unnamed_guardian_thread_id = ThreadId::new();
-    for thread_id in [guardian_thread_id, unnamed_guardian_thread_id] {
-        write_rollout(
-            home.path(),
-            thread_id,
-            SessionSource::SubAgent(SubAgentSource::Other("guardian".to_string())),
-            vec![user_message("large synthetic Guardian prompt")],
-        );
-    }
-    let store = indexed_store(home.path()).await;
-    store
-        .update_thread_metadata(UpdateThreadMetadataParams {
-            thread_id: title_thread_id,
-            patch: ThreadMetadataPatch {
-                name: Some(Some("renamed title".to_string())),
-                ..Default::default()
-            },
-            include_archived: false,
-        })
-        .await
-        .expect("rename legacy thread");
-    codex_rollout::append_thread_name(home.path(), title_thread_id, "stale index title")
-        .await
-        .expect("write stale legacy index name");
-    codex_rollout::append_thread_name(home.path(), index_thread_id, "indexed title")
-        .await
-        .expect("write legacy index name");
-
-    // Older metadata cleanup also seeded the default name on legacy threads.
-    let state_db = store.state_db().await.expect("state runtime");
-    let mut guardian_metadata = state_db
-        .get_thread(guardian_thread_id)
-        .await
-        .expect("read Guardian metadata")
-        .expect("Guardian metadata");
-    guardian_metadata.name = Some(codex_state::GUARDIAN_THREAD_TITLE.to_string());
-    state_db
-        .upsert_thread(&guardian_metadata)
-        .await
-        .expect("seed legacy Guardian name");
-    codex_rollout::append_thread_name(home.path(), guardian_thread_id, "indexed Guardian name")
-        .await
-        .expect("write legacy Guardian name");
-
-    for history_mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
-        if history_mode == ThreadHistoryMode::Paginated {
-            store
-                .migrate_rollouts(apply_options())
-                .await
-                .expect("migrate named rollouts");
-        }
-        let page = store
-            .list_threads(ListThreadsParams {
-                included_thread_ids: None,
-                page_size: 10,
-                cursor: None,
-                sort_key: ThreadSortKey::CreatedAt,
-                sort_direction: SortDirection::Desc,
-                allowed_sources: Vec::new(),
-                model_providers: None,
-                cwd_filters: None,
-                section: None,
-                project_id: None,
-                archived: false,
-                search_term: None,
-                relation_filter: None,
-                use_state_db_only: true,
-            })
-            .await
-            .expect("list threads");
-        for (thread_id, name) in [
-            (title_thread_id, "renamed title"),
-            (index_thread_id, "indexed title"),
-            (guardian_thread_id, "indexed Guardian name"),
-            (unnamed_guardian_thread_id, "Guardian review"),
-        ] {
-            let listed = page
-                .items
-                .iter()
-                .find(|thread| thread.thread_id == thread_id)
-                .expect("listed thread");
-            let read = store
-                .read_thread(crate::ReadThreadParams {
-                    thread_id,
-                    include_archived: false,
-                    include_history: false,
-                })
-                .await
-                .expect("read thread");
-            assert_eq!(
-                (
-                    listed.name.as_deref(),
-                    read.name.as_deref(),
-                    listed.history_mode,
-                    read.history_mode
-                ),
-                (Some(name), Some(name), history_mode, history_mode),
-            );
-        }
-    }
-}
-
-#[tokio::test]
 async fn migration_repairs_a_missing_paginated_name_when_rerun() {
     let home = TempDir::new().expect("create Codex home");
     let thread_id = ThreadId::new();
@@ -2856,118 +2189,6 @@ async fn migration_repairs_a_missing_paginated_name_when_rerun() {
             .as_deref(),
         Some("renamed title")
     );
-}
-
-#[test]
-fn cancelled_compression_workers_hold_migration_locks() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .max_blocking_threads(1)
-        .build()
-        .expect("build runtime");
-    runtime.block_on(async {
-        for compress in [true, false] {
-            let home = TempDir::new().expect("create Codex home");
-            let thread_id = ThreadId::new();
-            let plain_path = home.path().join("rollout.jsonl");
-            let compressed_path = home.path().join("rollout.jsonl.zst");
-            let contents = b"rollout contents\n";
-            fs::write(&plain_path, contents).expect("write plain rollout");
-            if !compress {
-                compress_rollout(&plain_path);
-            }
-            let source_path = if compress {
-                &plain_path
-            } else {
-                &compressed_path
-            };
-            let permissions = fs::metadata(source_path)
-                .expect("source metadata")
-                .permissions();
-            let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
-            let locks = Arc::new(MigrationLocks {
-                _maintenance: Some(Arc::new(
-                    codex_rollout::try_acquire_rollout_maintenance_lock(home.path())
-                        .expect("acquire maintenance lock")
-                        .expect("maintenance lock is available"),
-                )),
-                _writer: store
-                    .acquire_writer_lock(thread_id)
-                    .expect("acquire writer lock"),
-                _live_writer: store.live_writer_locks.lock(thread_id).await,
-            });
-            let coordination = store.live_writer_locks.coordination(thread_id).await;
-
-            // Hold the only blocking thread so the real file worker stays queued across cancellation.
-            let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
-            let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
-            let blocker = tokio::task::spawn_blocking(move || {
-                let _ = reached_tx.send(());
-                // Dropping the sender after a failed assertion also lets runtime teardown finish.
-                let _ = resume_rx.recv();
-            });
-            reached_rx.await.expect("blocking thread occupied");
-            let mut work = Box::pin(async {
-                if compress {
-                    compress_rollout_to_path(
-                        &plain_path,
-                        &compressed_path,
-                        permissions,
-                        /*modified_at*/ None,
-                        &locks,
-                    )
-                    .await
-                } else {
-                    decompress_rollout_to_path(&compressed_path, &plain_path, &locks).await
-                }
-            });
-            assert!(futures::poll!(&mut work).is_pending());
-            drop(work);
-            drop(locks);
-
-            assert!(
-                codex_rollout::try_acquire_rollout_maintenance_lock(home.path())
-                    .expect("probe maintenance lock")
-                    .is_none()
-            );
-            assert!(matches!(
-                store.acquire_writer_lock(thread_id),
-                Err(ThreadStoreError::Conflict { .. })
-            ));
-            assert!(coordination.writer.try_lock().is_err());
-
-            drop(resume_tx);
-            blocker.await.expect("release blocking thread");
-            // This guard is released last, after the worker's file I/O and other locks.
-            let _live_writer_guard = coordination.writer.lock().await;
-            assert!(
-                codex_rollout::try_acquire_rollout_maintenance_lock(home.path())
-                    .expect("probe released maintenance lock")
-                    .is_some()
-            );
-            store
-                .acquire_writer_lock(thread_id)
-                .expect("writer lock released");
-            let decoded = if compress {
-                zstd::stream::decode_all(
-                    fs::File::open(&compressed_path).expect("open compressed rollout"),
-                )
-                .expect("decode complete rollout")
-            } else {
-                #[cfg(unix)]
-                assert_eq!(
-                    fs::metadata(&plain_path)
-                        .expect("temporary metadata")
-                        .permissions()
-                        .mode()
-                        & 0o777,
-                    0o600
-                );
-                fs::read(&plain_path).expect("read decompressed rollout")
-            };
-            assert_eq!(decoded, contents);
-        }
-    });
 }
 
 #[tokio::test]

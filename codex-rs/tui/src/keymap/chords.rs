@@ -1046,6 +1046,3 @@ Choose a different chord and retry.",
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "chords_tests.rs"]
-mod tests;

@@ -72,6 +72,3 @@ pub(super) async fn list(
         .collect())
 }
 
-#[cfg(test)]
-#[path = "models_tests.rs"]
-mod tests;

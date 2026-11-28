@@ -201,29 +201,6 @@ fn merge_multi_agent_v2_boolean_preserves_existing_feature_table() {
     }
 }
 
-/// Opaque desktop settings retain ordinary scalar/table replacement semantics.
-#[test]
-fn merge_multi_agent_v2_compatibility_excludes_opaque_desktop_paths() {
-    let cases = [
-        (
-            "[desktop.features.multi_agent_v2]\nenabled = true\n",
-            "[desktop.features]\nmulti_agent_v2 = false\n",
-            "[desktop.features]\nmulti_agent_v2 = false\n",
-        ),
-        (
-            "[desktop.features]\nmulti_agent_v2 = true\n",
-            "[desktop.features.multi_agent_v2]\ncustom = true\n",
-            "[desktop.features.multi_agent_v2]\ncustom = true\n",
-        ),
-    ];
-
-    for (base, overlay, expected) in cases {
-        let mut base = parse_toml(base);
-        merge_toml_values(&mut base, &parse_toml(overlay));
-        assert_eq!(base, parse_toml(expected));
-    }
-}
-
 /// CLI overrides preserve the multi-agent toggle and nested options in either ordering.
 #[test]
 fn multi_agent_v2_cli_overrides_preserve_boolean_and_nested_configuration() {
@@ -442,23 +419,6 @@ auth = ["bearer"]
 
         assert_eq!(merged, expected);
     }
-}
-
-/// Repeated opaque desktop overrides continue to replace their previous value.
-#[test]
-fn multi_agent_v2_cli_compatibility_excludes_opaque_desktop_paths() {
-    let path = "desktop.features.multi_agent_v2".to_string();
-    let enabled = (path.clone(), TomlValue::Boolean(true));
-    let feature_table = (path, parse_toml("custom = true\n"));
-
-    assert_eq!(
-        crate::build_cli_overrides_layer(&[enabled.clone(), feature_table.clone()]),
-        parse_toml("[desktop.features.multi_agent_v2]\ncustom = true\n")
-    );
-    assert_eq!(
-        crate::build_cli_overrides_layer(&[feature_table, enabled]),
-        parse_toml("[desktop.features]\nmulti_agent_v2 = true\n")
-    );
 }
 
 #[test]

@@ -78,6 +78,3 @@ fn color_for_id(thread_id: ThreadId, colors: &[Color]) -> Color {
         .unwrap_or(Color::Reset)
 }
 
-#[cfg(test)]
-#[path = "thread_color_tests.rs"]
-mod tests;

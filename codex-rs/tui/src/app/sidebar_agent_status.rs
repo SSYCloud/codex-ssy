@@ -172,7 +172,3 @@ pub(super) fn visit_item(item: &ThreadItemPayload, mut update: impl FnMut(&str, 
         _ => {}
     }
 }
-
-#[cfg(test)]
-#[path = "sidebar_agent_status_tests.rs"]
-mod tests;

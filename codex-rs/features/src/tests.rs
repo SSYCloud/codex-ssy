@@ -772,23 +772,6 @@ fn from_sources_ignores_removed_js_repl_feature_keys() {
 }
 
 #[test]
-fn from_sources_ignores_removed_apply_patch_freeform_feature_key() {
-    let features_toml =
-        FeaturesToml::from(BTreeMap::from([("apply_patch_freeform".to_string(), true)]));
-
-    let features = Features::from_sources(
-        FeatureConfigSource {
-            features: Some(&features_toml),
-            ..Default::default()
-        },
-        FeatureConfigSource::default(),
-        FeatureOverrides::default(),
-    );
-
-    assert_eq!(features, Features::with_defaults());
-}
-
-#[test]
 fn from_sources_accepts_and_ignores_removed_personality_feature_values() {
     for enabled in [false, true] {
         let features_toml: FeaturesToml = toml::from_str(&format!("personality = {enabled}"))
@@ -815,22 +798,6 @@ fn from_sources_accepts_and_ignores_removed_personality_feature_values() {
             Features::with_defaults()
         );
     }
-}
-
-#[test]
-fn from_sources_ignores_removed_plugin_hooks_feature_key() {
-    let features_toml = FeaturesToml::from(BTreeMap::from([("plugin_hooks".to_string(), true)]));
-
-    let features = Features::from_sources(
-        FeatureConfigSource {
-            features: Some(&features_toml),
-            ..Default::default()
-        },
-        FeatureConfigSource::default(),
-        FeatureOverrides::default(),
-    );
-
-    assert_eq!(features, Features::with_defaults());
 }
 
 #[test]

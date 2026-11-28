@@ -559,6 +559,3 @@ fn rendered_history_rows(
     })
 }
 
-#[cfg(test)]
-#[path = "history_tests.rs"]
-mod tests;

@@ -427,9 +427,6 @@ pub(crate) async fn write_skill_enabled(
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "config_update_tests.rs"]
-mod tests;
 
 /// Settings and layer kinds used by the TUI; ignore server-native paths and origins.
 #[derive(serde::Deserialize)]

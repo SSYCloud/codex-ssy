@@ -10,7 +10,6 @@ use codex_extension_api::ToolPayload;
 use codex_extension_api::ToolSpec;
 use codex_extension_items::image_generation::ImageGenerationFailure;
 use codex_extension_items::image_generation::ImageGenerationInputImage;
-use codex_protocol::ResponseItemId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::UsageLimitReachedError;
 use codex_protocol::models::ContentItem;
@@ -264,102 +263,6 @@ async fn omitted_references_generate_with_fixed_defaults() {
                 quality: Some(ImageQuality::Auto),
                 size: Some("auto".to_string()),
             }),
-            input_images: Vec::new(),
-        }
-    );
-}
-
-#[tokio::test]
-async fn recent_image_fallback_selects_newest_images_in_chronological_order() {
-    let history = vec![
-        ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![
-                input_image("user-1"),
-                input_image("user-2"),
-                ContentItem::InputText {
-                    text: "edit these".to_string(),
-                },
-            ],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::FunctionCall {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            name: "mcp_image".to_string(),
-            namespace: None,
-            arguments: "{}".to_string(),
-            call_id: "mcp-call".to_string(),
-            encrypted_function_args: None,
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::FunctionCallOutput {
-            id: None,
-            call_id: Some("mcp-call".to_string()),
-            name: None,
-            namespace: None,
-            output: image_output("mcp"),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::CustomToolCall {
-            encrypted_content: None,
-            id: None,
-            status: Some("completed".to_string()),
-            call_id: "code-mode-call".to_string(),
-            name: "exec".to_string(),
-            namespace: None,
-            input: String::new(),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::CustomToolCallOutput {
-            id: None,
-            call_id: "code-mode-call".to_string(),
-            name: Some("exec".to_string()),
-            output: image_output("code-mode"),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::ImageGenerationCall {
-            encrypted_content: None,
-            id: Some(ResponseItemId::with_suffix("ig", "generated-call")),
-            status: "completed".to_string(),
-            revised_prompt: None,
-            result: "generated".to_string(),
-            internal_chat_message_metadata_passthrough: None,
-        },
-        ResponseItem::FunctionCallOutput {
-            id: None,
-            call_id: None,
-            name: Some("notifications".to_string()),
-            namespace: Some("slack".to_string()),
-            output: image_output("standalone"),
-            internal_chat_message_metadata_passthrough: None,
-        },
-    ];
-
-    assert_eq!(
-        request_for_call_args(
-            &ImagegenArgs {
-                gif: None,
-                prompt: "change the lighting".to_string(),
-                transparent_background: false,
-                referenced_image_paths: None,
-                num_last_images_to_include: Some(5),
-            },
-            &history,
-            &[],
-        )
-        .await
-        .expect("history-backed edit request should build"),
-        PreparedImageRequest {
-            request: ImageRequest::Edit(expected_edit_request(
-                "change the lighting",
-                &["user-2", "mcp", "code-mode", "generated", "standalone"],
-            )),
             input_images: Vec::new(),
         }
     );

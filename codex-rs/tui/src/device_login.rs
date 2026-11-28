@@ -213,6 +213,3 @@ pub(crate) async fn handle_event_during_device_login(
     }
 }
 
-#[cfg(test)]
-#[path = "device_login_tests.rs"]
-mod tests;

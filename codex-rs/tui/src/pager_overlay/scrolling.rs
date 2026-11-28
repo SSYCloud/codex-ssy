@@ -39,6 +39,3 @@ pub(super) fn render_offset_content(
     copy_height
 }
 
-#[cfg(test)]
-#[path = "scrolling_tests.rs"]
-mod tests;

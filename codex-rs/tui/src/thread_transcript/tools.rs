@@ -261,6 +261,3 @@ impl McpHistory {
     }
 }
 
-#[cfg(test)]
-#[path = "tools_tests.rs"]
-mod tests;

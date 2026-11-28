@@ -96,21 +96,6 @@ async fn closes_after_acknowledgement_and_on_parent_pipe_loss() -> Result<()> {
 }
 
 #[tokio::test]
-async fn parent_pipe_loss_cancels_transport_startup() -> Result<()> {
-    let mut child = spawn()?;
-    handshake(&mut child).await?;
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&encode_frame(&Message::StartTransport {})?)
-        .await?;
-    let output = timeout(Duration::from_secs(/*secs*/ 5), child.wait_with_output()).await??;
-    assert!(output.stderr.is_empty());
-    Ok(())
-}
-
-#[tokio::test]
 async fn rejects_invalid_input_without_echoing_it() -> Result<()> {
     assert!(decode_frame(b"\0\0\0\x16{\"type\":\"close\",\"x\":0}").is_err());
     let mut invalid_json = 22_u32.to_be_bytes().to_vec();

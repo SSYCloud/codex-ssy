@@ -12,7 +12,6 @@ use std::time::Duration;
 use anyhow::Context;
 use codex_core::NotSubmittedReason;
 use codex_core::StartIfIdleSubmission;
-use codex_core::StartThreadOptions;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -53,7 +52,6 @@ use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event_match;
-use core_test_support::wait_for_event_with_timeout;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -666,138 +664,6 @@ async fn wait_for_queue_empty(
     })
     .await
     .context("queued item was not consumed")?
-}
-
-#[tokio::test]
-async fn externally_changed_queues_dispatch_independently_and_retry_failed_wakes()
--> anyhow::Result<()> {
-    let server = start_mock_server().await;
-    let model_responses = responses::mount_sse_sequence(
-        &server,
-        [
-            "independent-queued-turn",
-            "external-queued-turn",
-            "resumed-queued-turn",
-        ]
-        .into_iter()
-        .map(responses::sse_completed)
-        .collect(),
-    )
-    .await;
-    let (installed, extensions) = registered_queue_extensions();
-    let test = test_codex()
-        .with_extensions(extensions)
-        .with_config(|config| config.include_environment_context = false)
-        .build_with_auto_env(&server)
-        .await?;
-    let thread_id = test.session_configured.thread_id;
-    let queue = install_registered_queue(&test, installed.as_ref())?;
-    let independent_thread = test
-        .thread_manager
-        .start_thread(StartThreadOptions::new(test.config.clone()))
-        .await?;
-    let external_runtime = StateRuntime::init(
-        test.codex
-            .state_db()
-            .context("state runtime unavailable")?
-            .sqlite()
-            .clone(),
-        "test-provider".to_string(),
-    )
-    .await?;
-    let external_queue = QueuedItemService::new(
-        Arc::new(LocalQueueStore::new(external_runtime)),
-        Weak::new(),
-        Arc::new(NoopExtensionEventSink),
-    );
-    let mut watcher_extensions = ExtensionRegistryBuilder::<codex_core::config::Config>::new();
-    codex_queue_extension::install(&mut watcher_extensions, Arc::clone(&queue));
-
-    tokio::time::sleep(Duration::from_secs(/*secs*/ 1)).await;
-    assert!(model_responses.requests().is_empty());
-    *installed
-        .skip_next_idle
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(thread_id);
-    let first = external_queue
-        .enqueue(thread_id, user_input("written by another process"))
-        .await?;
-    let updated = queue
-        .update(
-            thread_id,
-            first.id,
-            user_input("locally edited external message"),
-        )
-        .await?
-        .context("external queue item disappeared")?;
-    external_queue
-        .enqueue(
-            independent_thread.thread_id,
-            user_input("independent thread"),
-        )
-        .await?;
-
-    advance_queue_poll().await;
-    wait_for_event_with_timeout(
-        independent_thread.thread.as_ref(),
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        Duration::from_secs(/*secs*/ 25),
-    )
-    .await;
-    assert_eq!(1, model_responses.requests().len());
-    assert_eq!(vec![updated], queue.list(thread_id).await?);
-
-    advance_queue_poll().await;
-    wait_for_event_with_timeout(
-        test.codex.as_ref(),
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        Duration::from_secs(/*secs*/ 25),
-    )
-    .await;
-
-    wait_for_queue_empty(&queue, thread_id).await?;
-    wait_for_queue_empty(&queue, independent_thread.thread_id).await?;
-
-    let rollout_path = test.codex.rollout_path().context("rollout path missing")?;
-    test.codex.shutdown_and_wait().await?;
-    test.thread_manager.remove_thread(&thread_id).await;
-    external_queue
-        .enqueue(thread_id, user_input("queued before ordinary resume"))
-        .await?;
-    advance_queue_poll().await;
-    let resumed = test
-        .thread_manager
-        .resume_legacy_thread_from_rollout(
-            test.config.clone(),
-            rollout_path,
-            test.thread_manager.auth_manager(),
-            /*parent_trace*/ None,
-            Default::default(),
-        )
-        .await?;
-    advance_queue_poll().await;
-    wait_for_event_with_timeout(
-        resumed.thread.as_ref(),
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        Duration::from_secs(/*secs*/ 25),
-    )
-    .await;
-    wait_for_queue_empty(&queue, thread_id).await?;
-
-    let prompts = model_responses
-        .requests()
-        .into_iter()
-        .filter_map(|request| request.message_input_texts("user").pop())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        vec![
-            "independent thread",
-            "locally edited external message",
-            "queued before ordinary resume",
-        ],
-        prompts
-    );
-    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

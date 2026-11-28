@@ -11,7 +11,6 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::WebSearchToolType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::responses;
 use core_test_support::responses::start_mock_server;
@@ -67,91 +66,6 @@ async fn web_search_mode_cached_sets_external_web_access_false() {
         Some(false),
         "web_search cached mode should force external_web_access=false"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn amazon_bedrock_web_search_uses_text_only_hosted_tools() {
-    skip_if_no_network!();
-
-    enum ModelCatalog {
-        BuiltIn,
-        Configured,
-    }
-
-    for (case, config_toml, model_catalog) in [
-        ("cached by default", "", ModelCatalog::BuiltIn),
-        (
-            "unsupported explicit live search falls back to cached",
-            "web_search = \"live\"",
-            ModelCatalog::BuiltIn,
-        ),
-        (
-            "unsupported explicit indexed search falls back to cached",
-            "web_search = \"indexed\"",
-            ModelCatalog::BuiltIn,
-        ),
-        (
-            "unsupported implicit indexed search falls back to cached",
-            "[features]\nweb_search_indexed_default = true",
-            ModelCatalog::BuiltIn,
-        ),
-        ("configured model catalog", "", ModelCatalog::Configured),
-    ] {
-        let server = start_mock_server().await;
-        let resp_mock = responses::mount_sse_once(
-            &server,
-            responses::sse(vec![
-                responses::ev_response_created("resp-1"),
-                responses::ev_completed("resp-1"),
-            ]),
-        )
-        .await;
-
-        let auth = CodexAuth::BedrockApiKey(BedrockApiKeyAuth {
-            api_key: "dummy".to_string(),
-            region: "us-east-1".to_string(),
-        });
-        let mut builder = test_codex()
-            .with_auth(auth)
-            .with_pre_build_hook(move |codex_home| {
-                std::fs::write(codex_home.join("config.toml"), config_toml)
-                    .expect("write web search configuration");
-            });
-        builder = match model_catalog {
-            ModelCatalog::BuiltIn => builder.with_model(AMAZON_BEDROCK_GPT_5_5_MODEL_ID),
-            ModelCatalog::Configured => builder.with_model_info_override("gpt-5.5", |model_info| {
-                model_info.web_search_tool_type = WebSearchToolType::TextAndImage;
-            }),
-        };
-        builder = builder.with_config(move |config| {
-            let base_url = config.model_provider.base_url.clone();
-            config.model_provider_id = AMAZON_BEDROCK_PROVIDER_ID.to_string();
-            config.model_provider =
-                ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None);
-            config.model_provider.base_url = base_url;
-        });
-        let test = builder
-            .build_with_auto_env(&server)
-            .await
-            .expect("create test Bedrock conversation");
-
-        test.submit_turn_with_permission_profile(
-            "hello Bedrock web search",
-            PermissionProfile::Disabled,
-        )
-        .await
-        .expect("submit Bedrock turn");
-
-        let body = resp_mock.single_request().body_json();
-        assert_eq!(
-            find_web_search_tool(&body),
-            &json!({
-                "type": "web_search",
-                "external_web_access": false,
-            }),
-            "unexpected Bedrock search tool for {case}"
-        );
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

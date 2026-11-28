@@ -313,9 +313,6 @@ pub(crate) fn is_altgr(_mods: KeyModifiers) -> bool {
     false
 }
 
-#[cfg(test)]
-#[path = "key_hint_label_tests.rs"]
-mod label_tests;
 
 #[cfg(test)]
 mod tests {

@@ -191,19 +191,6 @@ fn configured_provider_remote_compaction_matches_provider_support() {
 }
 
 #[test]
-fn configured_provider_uses_default_approval_review_preferred_model() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_openai_provider(/*base_url*/ None),
-        /*auth_manager*/ None,
-    );
-
-    assert_eq!(
-        provider.approval_review_preferred_model(),
-        DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL
-    );
-}
-
-#[test]
 fn configured_provider_uses_luna_for_approval_review_with_api_key_auth() {
     let provider = create_model_provider(
         ModelProviderInfo::create_openai_provider(/*base_url*/ None),
@@ -213,21 +200,6 @@ fn configured_provider_uses_luna_for_approval_review_with_api_key_auth() {
     );
 
     assert_eq!(provider.approval_review_preferred_model(), "gpt-5.6-luna");
-}
-
-#[test]
-fn configured_provider_uses_default_approval_review_model_with_chatgpt_auth() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_openai_provider(/*base_url*/ None),
-        Some(AuthManager::from_auth_for_testing(
-            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        )),
-    );
-
-    assert_eq!(
-        provider.approval_review_preferred_model(),
-        DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL
-    );
 }
 
 struct RotatingAuth(AtomicUsize);

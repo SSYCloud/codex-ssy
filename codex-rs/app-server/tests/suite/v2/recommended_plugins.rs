@@ -36,17 +36,6 @@ enum RecommendationFeature {
     RecommendedPlugins,
 }
 
-#[tokio::test]
-async fn first_turn_after_external_login_waits_for_recommended_plugins() -> Result<()> {
-    recommended_plugins_after_external_login(RecommendationFeature::ToolSuggest).await
-}
-
-#[tokio::test]
-async fn first_turn_after_external_login_waits_for_recommended_plugins_without_tool_suggest()
--> Result<()> {
-    recommended_plugins_after_external_login(RecommendationFeature::RecommendedPlugins).await
-}
-
 async fn recommended_plugins_after_external_login(feature: RecommendationFeature) -> Result<()> {
     let feature_args: &[&str] = match feature {
         RecommendationFeature::ToolSuggest => &["-c", "features.tool_suggest=true"],

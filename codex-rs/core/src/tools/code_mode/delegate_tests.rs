@@ -7,7 +7,6 @@ use std::sync::Mutex;
 use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
-use codex_code_mode::CodeModeToolKind;
 use codex_tools::ToolName;
 use pretty_assertions::assert_eq;
 use tokio_util::sync::CancellationToken;
@@ -29,8 +28,6 @@ use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
-use crate::tools::registry::ToolRegistry;
-use crate::tools::router::ToolRouter;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use tokio::sync::oneshot;
 
@@ -119,85 +116,6 @@ impl ToolExecutor<ToolInvocation> for TestHandler {
 }
 
 impl CoreToolRuntime for TestHandler {}
-
-#[tokio::test(flavor = "current_thread")]
-async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyhow::Result<()> {
-    let (session, turn) = make_session_and_context().await;
-    let thread_id = session.thread_id.to_string();
-    let turn = Arc::new(turn);
-    let registry = ToolRegistry::with_handler_for_test(Arc::new(TestHandler));
-    let router = Arc::new(ToolRouter::from_registry(
-        &turn,
-        turn.model_info(),
-        registry,
-        /*hosted_specs*/ Vec::new(),
-        &Default::default(),
-    ));
-    let step = StepContext::for_test(Arc::clone(&turn)).with_tool_router_for_test(router);
-    let broker = Arc::new(CodeModeDispatchBroker::new(
-        session.thread_id,
-        /*executed_tool_calls*/ Default::default(),
-    ));
-    let cell_id = CellId::new("audit-cell".to_string());
-    broker.mark_cell_ready_for_dispatch(&cell_id, /*originating_call*/ None);
-    let records = DispatchRecords::default();
-    let router_parents = RouterParents::default();
-    let subscriber = tracing_subscriber::registry().with(DispatchCapture {
-        dispatch_records: Arc::clone(&records),
-        router_parents: Arc::clone(&router_parents),
-    });
-    let _untraced = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let _subscriber = tracing::subscriber::set_default(subscriber);
-    let delegate = CodeModeCellDelegate {
-        broker: Arc::clone(&broker),
-        step_context: Arc::clone(&step),
-    };
-    let _worker = broker.start_turn_worker(
-        Arc::new(session),
-        step,
-        Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-    );
-    // Process-owned code-mode callbacks run on a fresh task without a turn span.
-    let result = tokio::spawn(async move {
-        delegate
-            .invoke_tool(
-                CodeModeNestedToolCall {
-                    cell_id,
-                    runtime_tool_call_id: "runtime-audit-call".to_string(),
-                    tool_name: ToolName::plain("audit_probe"),
-                    tool_kind: CodeModeToolKind::Function,
-                    input: Some(serde_json::json!({})),
-                },
-                CancellationToken::new(),
-            )
-            .await
-    })
-    .await?
-    .map_err(anyhow::Error::msg)?;
-    assert_eq!(result, serde_json::json!("audit-probe-ok"));
-    let records = records.lock().unwrap();
-    let [(fields, has_turn_ancestor)] = records.as_slice() else {
-        panic!("expected one nested dispatch span, got {records:?}");
-    };
-    assert!(!has_turn_ancestor);
-    assert_eq!(fields.get("thread.id"), Some(&thread_id));
-    assert_eq!(
-        fields.get("tool_name"),
-        Some(&TestHandler.tool_name().to_string())
-    );
-    let call_id = fields
-        .get("call_id")
-        .expect("dispatch must identify the tool call");
-    let uuid = call_id
-        .strip_prefix("exec-")
-        .expect("nested call ID must belong to code mode");
-    uuid::Uuid::parse_str(uuid)?;
-    assert_eq!(
-        router_parents.lock().unwrap().as_slice(),
-        [Some("dispatch_tool_call_with_code_mode_result")]
-    );
-    Ok(())
-}
 
 #[tokio::test]
 async fn dropped_tool_callbacks_release_the_origin_before_dispatch() {

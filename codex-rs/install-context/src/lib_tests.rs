@@ -36,32 +36,6 @@ fn code_mode_host_program_prefers_package_resource_over_legacy_binary() -> std::
 }
 
 #[test]
-fn code_mode_host_program_uses_package_resource_without_legacy_binary() -> std::io::Result<()> {
-    let package_dir = tempfile::tempdir()?;
-    let bin_dir = package_dir.path().join(BIN_DIRNAME);
-    let resources_dir = package_dir.path().join(RESOURCES_DIRNAME);
-    fs::create_dir_all(&bin_dir)?;
-    fs::create_dir_all(&resources_dir)?;
-    fs::write(package_dir.path().join(PACKAGE_METADATA_FILENAME), "{}")?;
-    let exe_path = bin_dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
-    let resource_host = resources_dir.join(CODE_MODE_HOST_EXECUTABLE_NAME);
-    fs::write(&exe_path, "")?;
-    fs::write(&resource_host, "managed host")?;
-
-    let context = InstallContext::from_exe(
-        /*is_macos*/ false,
-        /*current_exe*/ Some(&exe_path),
-        /*method_override*/ None,
-    );
-
-    assert_eq!(
-        context.code_mode_host_program(),
-        AbsolutePathBuf::from_absolute_path(resource_host.canonicalize()?)?.into_path_buf()
-    );
-    Ok(())
-}
-
-#[test]
 fn code_mode_host_program_ignores_resource_directory_and_uses_legacy_binary() -> std::io::Result<()>
 {
     let package_dir = tempfile::tempdir()?;

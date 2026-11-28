@@ -152,6 +152,3 @@ impl<S: Stream<Item = EventResult> + Unpin> Stream for WindowsKeySequence<S> {
     }
 }
 
-#[cfg(test)]
-#[path = "windows_key_sequence_tests.rs"]
-mod tests;

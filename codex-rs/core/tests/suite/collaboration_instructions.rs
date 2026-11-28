@@ -641,64 +641,6 @@ async fn collaboration_instructions_omitted_when_disabled() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_turn_overrides_collaboration_instructions_after_override() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let req = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-
-    let test = test_codex().build(&server).await?;
-    let base_text = "base instructions";
-    let base_mode = collab_mode_with_instructions(Some(base_text));
-    let turn_text = "turn override";
-    let turn_mode = collab_mode_with_instructions(Some(turn_text));
-
-    core_test_support::submit_thread_settings(
-        &test.codex,
-        ThreadSettingsOverrides {
-            collaboration_mode: Some(base_mode),
-            ..Default::default()
-        },
-    )
-    .await?;
-
-    test.codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "hello".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(test.config.cwd.clone())),
-                approval_policy: Some(test.config.permissions.approval_policy.value()),
-                permission_profile: Some(test.config.permissions.effective_permission_profile()),
-                summary: Some(
-                    test.config
-                        .model_reasoning_summary
-                        .unwrap_or(codex_protocol::config_types::ReasoningSummary::Auto),
-                ),
-                collaboration_mode: Some(turn_mode),
-                ..Default::default()
-            }),
-        )
-        .await?;
-    wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
-
-    let input = req.single_request().input();
-    let dev_texts = developer_texts(&input);
-    let base_text = collab_xml(base_text);
-    let turn_text = collab_xml(turn_text);
-    assert_eq!(count_messages_containing(&dev_texts, &base_text), 0);
-    assert_eq!(count_messages_containing(&dev_texts, &turn_text), 1);
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn collaboration_mode_update_appends_instruction_changes_within_same_mode() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

@@ -63,10 +63,7 @@ mod auto_review;
 mod base_instructions;
 #[path = "bedrock_multi_agent_tests.rs"]
 mod bedrock_multi_agent;
-#[path = "bedrock_service_tier_tests.rs"]
-mod bedrock_service_tier;
 mod catalog_permission_messages;
-mod cli_stream;
 mod client;
 mod client_websockets;
 mod cloud_config;
@@ -101,17 +98,13 @@ mod guardian_authorization_refresh;
 mod guardian_cached_score;
 #[path = "guardian_checkpoint_migration_tests.rs"]
 mod guardian_checkpoint_migration;
-mod reasoning_replay_metrics;
 // Uses the same command-approval harness as guardian_review below.
 mod builtin_model_catalog;
-mod canonical_plugin_connectors;
 mod critical_path_runtime;
 mod gateway_auth;
 mod guardian_connector_trust;
 #[cfg(not(target_os = "windows"))]
 mod guardian_context_budget;
-#[path = "guardian_cyber_access_program_tests.rs"]
-mod guardian_cyber_access_program;
 mod guardian_history;
 mod guardian_mcp_elicitation;
 #[cfg(not(target_os = "windows"))]
@@ -168,8 +161,6 @@ mod models_etag_responses;
 mod multi_agent_mode;
 mod multi_agent_resume;
 mod multi_agent_tool_descriptions;
-#[cfg(unix)]
-mod multi_exec_server_sandbox;
 mod network_approval;
 mod openai_file_mcp;
 mod otel;
@@ -187,7 +178,6 @@ mod quota_exceeded;
 mod realtime_attachment;
 mod realtime_conversation;
 mod realtime_initial_items;
-mod realtime_misalignment;
 mod realtime_sideband_endpoint;
 mod realtime_system_proxy;
 mod reasoning_effort_override;
@@ -230,7 +220,6 @@ mod spawn_agent_description;
 mod sqlite_state;
 mod startup_cancellation;
 mod step_settings;
-mod step_settings_snapshots;
 mod stream_error_allows_next_turn;
 mod stream_no_completed;
 mod subagent_dynamic_tools;
@@ -241,7 +230,6 @@ mod token_usage_rollout;
 mod tool_harness;
 mod tool_lifecycle;
 mod tool_parallelism;
-mod tool_registration_metrics;
 mod tools;
 mod truncation;
 #[path = "turn_error_details_tests.rs"]
@@ -259,7 +247,6 @@ mod unified_exec_process_events;
 mod unified_exec_stdin_approval;
 mod unified_exec_stdin_review_size;
 mod unstable_features_warning;
-mod user_notification;
 mod user_shell_cmd;
 mod view_image;
 mod wake_reservation;

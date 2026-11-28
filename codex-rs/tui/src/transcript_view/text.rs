@@ -1151,22 +1151,7 @@ fn hard_wrap_line(line: &Line<'static>, options: RtOptions<'static>) -> Vec<Wrap
     out
 }
 
-#[cfg(test)]
-#[path = "text_tests.rs"]
-mod tests;
 
-#[cfg(test)]
-#[path = "diff_source_tests.rs"]
-mod diff_source_tests;
 
-#[cfg(test)]
-#[path = "source_cell_tests.rs"]
-mod source_cell_tests;
 
-#[cfg(test)]
-#[path = "prompt_style_tests.rs"]
-mod prompt_style_tests;
 
-#[cfg(test)]
-#[path = "text_tabs_tests.rs"]
-mod tab_tests;

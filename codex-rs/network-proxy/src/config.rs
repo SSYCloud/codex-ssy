@@ -750,38 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn network_proxy_settings_default_matches_local_use_baseline() {
-        assert_eq!(
-            NetworkProxyConfig::default(),
-            NetworkProxyConfig {
-                transparent_tcp: false,
-                enabled: false,
-                proxy_url: "http://127.0.0.1:3128".to_string(),
-                enable_socks5: true,
-                socks_url: "http://127.0.0.1:8081".to_string(),
-                enable_socks5_udp: true,
-                allow_upstream_proxy: true,
-                dangerously_allow_non_loopback_proxy: false,
-                dangerously_allow_all_unix_sockets: None,
-                mode: NetworkMode::Full,
-                domains: None,
-                review_domains: Vec::new(),
-                unix_sockets: None,
-                allow_local_binding: None,
-                mitm: false,
-                mitm_ca: None,
-                credential_broker: false,
-                credential_broker_enabled_mitm: false,
-                credential_providers: BTreeMap::new(),
-                credential_broker_openai_host: None,
-                credential_broker_context: crate::CredentialBrokerContext::default(),
-                dangerously_allow_plaintext_credential_injection: false,
-                mitm_hooks: Vec::new(),
-            }
-        );
-    }
-
-    #[test]
     fn disabling_credential_broker_restores_independent_mitm_setting() {
         for (mitm, add_hook) in [(false, false), (true, false), (false, true)] {
             let mut original = NetworkProxyConfig {

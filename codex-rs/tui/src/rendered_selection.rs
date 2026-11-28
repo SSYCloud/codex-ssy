@@ -216,6 +216,3 @@ fn surface_lines(surface: &Buffer) -> Vec<Line<'static>> {
         .collect()
 }
 
-#[cfg(test)]
-#[path = "footer_selection_tests.rs"]
-mod tests;

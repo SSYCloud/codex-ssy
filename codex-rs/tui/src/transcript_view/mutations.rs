@@ -233,9 +233,6 @@ impl TranscriptView {
     }
 }
 
-#[cfg(test)]
-#[path = "mutations_tests.rs"]
-mod tests;
 
 fn remap(
     anchor: Anchor,

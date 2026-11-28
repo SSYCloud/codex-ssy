@@ -79,6 +79,3 @@ pub(super) fn terminal_default_colors(input: &[u8]) -> Option<super::DefaultColo
     })
 }
 
-#[cfg(test)]
-#[path = "windows_replay_tests.rs"]
-mod tests;

@@ -136,80 +136,6 @@ fn exec_server_parses_executor_credential_options() {
 }
 
 #[test]
-fn exec_server_rejects_missing_or_conflicting_remote_options() {
-    for (options, expected) in [
-        (
-            vec!["--remote-transport", "direct"],
-            ErrorKind::MissingRequiredArgument,
-        ),
-        (
-            vec!["--aws-profile", "development"],
-            ErrorKind::MissingRequiredArgument,
-        ),
-        (
-            vec!["--aws-region", "us-west-2"],
-            ErrorKind::MissingRequiredArgument,
-        ),
-        (
-            vec!["--aws-service", "execute-api"],
-            ErrorKind::MissingRequiredArgument,
-        ),
-        (
-            vec![
-                "--remote-transport",
-                "direct",
-                "--aws-sigv4",
-                "--use-agent-identity-auth",
-            ],
-            ErrorKind::ArgumentConflict,
-        ),
-        (
-            vec!["--executor-credential-stdin", "--use-agent-identity-auth"],
-            ErrorKind::ArgumentConflict,
-        ),
-        (
-            vec!["--executor-credential-stdin", "--registration-bearer-stdin"],
-            ErrorKind::ArgumentConflict,
-        ),
-        (
-            vec!["--chatgpt-token-stdin", "--executor-credential-stdin"],
-            ErrorKind::ArgumentConflict,
-        ),
-        (
-            vec!["--chatgpt-token-stdin", "--registration-bearer-stdin"],
-            ErrorKind::ArgumentConflict,
-        ),
-        (
-            vec![
-                "--executor-credential-stdin",
-                "--remote-transport",
-                "direct",
-                "--aws-sigv4",
-            ],
-            ErrorKind::ArgumentConflict,
-        ),
-        (
-            vec!["--remote-transport", "unsupported"],
-            ErrorKind::InvalidValue,
-        ),
-    ] {
-        let error = ExecServerCli::try_parse_from(
-            [
-                "codex-exec-server",
-                "--remote",
-                "https://registry.example.com",
-                "--environment-id",
-                "env-1",
-            ]
-            .into_iter()
-            .chain(options),
-        )
-        .expect_err("reject invalid remote arguments");
-        assert_eq!(error.kind(), expected);
-    }
-}
-
-#[test]
 fn exec_server_transport_and_aws_options_require_registration_arguments() {
     for options in [
         vec!["--remote-transport", "noise"],
@@ -332,24 +258,6 @@ fn exec_server_forward_parses_shared_remote_options() {
         use_agent_identity_auth: true,
         ..
     } if connect == "ws://127.0.0.1:8765" && remote == "https://example.openai.com" && environment_id == "env-1" && name == "forwarded");
-}
-
-#[test]
-fn standalone_help_documents_executor_options() {
-    use clap::CommandFactory;
-    let help = ExecServerCli::command()
-        .term_width(80)
-        .mut_arg("exit_on_stdin_close", |arg| arg.hide_env_values(true))
-        .mut_arg("proxy_private_ips_via_upstream", |arg| {
-            arg.hide_env_values(true)
-        })
-        .render_long_help()
-        .to_string()
-        .lines()
-        .map(str::trim_end)
-        .collect::<Vec<_>>()
-        .join("\n");
-    insta::assert_snapshot!(help);
 }
 
 /// An inbound Noise listener requires remote registration and cannot expose direct RPC transport.

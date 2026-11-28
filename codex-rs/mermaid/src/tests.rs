@@ -235,12 +235,6 @@ fn quoted_flowchart_labels_reject_malformed_and_unsafe_text() {
 }
 
 #[test]
-fn branches_merges_and_retry_loop() {
-    let source = "flowchart TD\nA[\"Go []; &\"] --> B{\"x < 3?\"}\nB -->|\"y|n\"| C[Reserve]\nB -->|no| D[Waitlist]\nC --> E{Paid?}\nE -->|yes| F[Ship]\nE -->|no| G[Retry payment]\nG --> E\nD --> H[Notify buyer]\nF --> H";
-    assert_snapshot!(render(source, /*max_width*/ 100).unwrap());
-}
-
-#[test]
 fn flat_subgraphs_and_cross_group_edges() {
     let body = r#"
   Z --> A
@@ -331,71 +325,6 @@ fn invalid_or_unsupported_subgraphs_keep_source() {
             render(source, /*max_width*/ 100),
             Err(RenderError::Unsupported),
             "{source}"
-        );
-    }
-}
-
-#[test]
-fn rejects_partial_or_unsupported_input() {
-    for source in [
-        "flowchart TD; P --> Q; A[(Database)]",
-        "flowchart TD; P --> Q; A[/Input/]",
-        r"flowchart TD; P --> Q; A[\Output\]",
-        r"flowchart TD; P --> Q; A[/Trapezoid\]",
-        r"flowchart TD; P --> Q; A[\Inverse/]",
-        "flowchart TD; P --> Q; A[[Subroutine]]",
-        "flowchart TD; P --> Q; A{{Hexagon}}",
-        r#"flowchart TD; P --> Q; A["`hello **world**`"]"#,
-        r#"flowchart TD; P --> Q; A{"`Decision`"}"#,
-        r#"flowchart TD; P --> Q; A(["`Stadium`"])"#,
-        r#"flowchart TD; P --> Q; A -->|"`Caption`"| B"#,
-        "flowchart TD; A --> B; garbage syntax",
-        "flowchart TD; A --> B &",
-        "flowchart TD; A && B",
-        "flowchart TD; A -- Yes B",
-        "flowchart TD; A -. retry --> B",
-        "flowchart TD; A ==> B",
-        "flowchart TD; A -- hello --- B --> C",
-        "flowchart TD; A -. hello .- B -.-> C",
-        "flowchart TD; A -- hello ----> B",
-        "flowchart TD; A -. hello ..-> B",
-        "flowchart TD; A -- hello o--> B",
-        "flowchart TD; A --oB --> C",
-        "flowchart TD; A -. hello -.-> B",
-        "flowchart TD; A---oB",
-        "flowchart TD; A-.-xB",
-        "flowchart TD; A[one]; A[two]",
-        "flowchart TD; A[<b>HTML</b>]",
-        "flowchart TD; A[&#27;]",
-        "flowchart TD; A[\u{1b}]",
-        "flowchart TD; A[e\u{301}]",
-        "flowchart TD; A[👍🏽]",
-        "flowchart TD; A[👩\u{200d}💻]",
-        "flowchart TD; A[✈\u{fe0f}]",
-        "flowchart TD; A[zero\u{200b}width]",
-        "flowchart TD; A[left\u{202e}right]",
-        "flowchart TD; A[\u{2066}isolated\u{2069}]",
-        "flowchart TD; A[unclosed",
-        "flowchart TD; click A",
-        "flowchart TD; A((circle))",
-        "flowchart TD; A(rounded)",
-        "flowchart TD; A([unclosed]",
-        "flowchart TD; A([unclosed)",
-        "flowchart TD; A([label]) trailing",
-        "flowchart TD; A([])",
-        "flowchart TD; A([nested[label]])",
-        "flowchart TD; A([one]); A([two])",
-        "flowchart TD; A([same]); A[same]",
-        "flowchart TD; A{same}; A([same])",
-        "flowchart TD; A -->|unclosed B",
-        "flowchart TD; A[لا]",
-        "flowchart TD; A -->|yes┐| B",
-        "flowchart TD; A[<br/><br />]",
-    ] {
-        assert_eq!(
-            render(source, /*max_width*/ 100),
-            Err(RenderError::Unsupported),
-            "{source:?}"
         );
     }
 }

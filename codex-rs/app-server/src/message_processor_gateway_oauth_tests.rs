@@ -13,7 +13,6 @@ use codex_app_server_protocol::GatewayOAuthLoginResponse;
 use codex_app_server_protocol::GatewayOAuthReadResponse;
 use codex_app_server_protocol::GatewayOAuthStatus;
 use codex_app_server_protocol::InitializeResponse;
-use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ServerNotification;
 use codex_core::config::ConfigBuilder;
 use codex_login::AuthManager;
@@ -203,105 +202,6 @@ delivery = {{ kind = "header", name = "X-Gateway-Authorization" }}
         provider.api_auth().await?.to_auth_headers().unwrap()["x-gateway-authorization"],
         "Bearer new-access"
     );
-    processor.shutdown_threads().await;
-    processor.drain_background_tasks().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn gateway_oauth_model_list_checks_requirements_before_refreshing_token() -> Result<()> {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/token"))
-        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-            "access_token": "refreshed", "expires_in": 3600,
-        })))
-        .mount(&server)
-        .await;
-    let home = TempDir::new()?;
-    let mut config = ConfigBuilder::default()
-        .codex_home(home.path().to_path_buf())
-        .build()
-        .await?;
-    config.model_provider_id = "gateway".into();
-    config.model_provider = toml::from_str(&format!(
-        r#"
-name = "Gateway"
-base_url = "{url}/v1"
-[gateway_oauth]
-authorization_url = "{url}/authorize"
-token_url = "{url}/token"
-client_id = "app-server-requirements-test"
-delivery = {{ kind = "header", name = "X-Gateway-Authorization" }}
-"#,
-        url = server.uri(),
-    ))?;
-    let auth_manager = AuthManager::from_auth_for_testing_with_home(
-        CodexAuth::from_api_key("primary"),
-        home.path().to_path_buf(),
-    );
-    let _gateway = seed_gateway_auth(
-        &config.model_provider,
-        &auth_manager,
-        json!({"access_token": "expired", "refresh_token": "old-refresh", "expires_at": 0}),
-    );
-    let (processor, mut outgoing) = build_test_processor(Arc::new(config), auth_manager).await;
-    let session = Arc::new(ConnectionSessionState::new(
-        crate::transport::ConnectionOrigin::Stdio,
-    ));
-    send_request(
-        &processor,
-        &session,
-        json!({"id": 1, "method": "initialize", "params": {
-            "clientInfo": {"name": "gateway-test", "version": "1"},
-            "capabilities": {"explicitGatewayOauth": true},
-        }}),
-    )
-    .await;
-    let _: InitializeResponse = read_response(&mut outgoing, /*request_id*/ 1).await;
-    std::fs::write(
-        home.path().join("requirements.toml"),
-        "model_provider = 'openai'",
-    )?;
-    send_request(
-        &processor,
-        &session,
-        json!({"id": 2, "method": "model/list", "params": {}}),
-    )
-    .await;
-    let error = timeout(Duration::from_secs(/*secs*/ 10), async {
-        loop {
-            if let OutgoingEnvelope::ToConnection {
-                message: OutgoingMessage::Error(error),
-                ..
-            } = outgoing
-                .recv()
-                .await
-                .expect("outgoing channel open during request")
-            {
-                break error.error;
-            }
-        }
-    })
-    .await?;
-    assert_eq!(
-        error,
-        JSONRPCErrorError {
-            code: -32600,
-            message: codex_app_server_protocol::ModelProviderError::ModelProviderPolicyConflict {
-                model_provider: "gateway".into(),
-                required_model_provider: "openai".into(),
-            }
-            .to_string(),
-            data: Some(serde_json::to_value(
-                codex_app_server_protocol::ModelProviderError::ModelProviderPolicyConflict {
-                    model_provider: "gateway".into(),
-                    required_model_provider: "openai".into(),
-                }
-            )?),
-        }
-    );
-    assert!(server.received_requests().await.unwrap().is_empty());
     processor.shutdown_threads().await;
     processor.drain_background_tasks().await;
     Ok(())

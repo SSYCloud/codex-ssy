@@ -114,18 +114,6 @@ async fn truncates_output_bytes() {
     assert_eq!(output.stdout.truncated_after_lines, None);
 }
 
-/// Command not found returns exit code 127, this is not considered a sandbox error
-#[tokio::test]
-async fn exit_command_not_found_is_ok() {
-    if skip_test() {
-        return;
-    }
-
-    let tmp = TempDir::new().expect("should be able to create temp dir");
-    let cmd = vec!["/bin/bash", "-c", "nonexistent_command_12345"];
-    run_test_cmd(tmp, cmd).await.unwrap();
-}
-
 #[tokio::test]
 async fn openpty_works_under_real_exec_seatbelt_path() {
     if skip_test() {

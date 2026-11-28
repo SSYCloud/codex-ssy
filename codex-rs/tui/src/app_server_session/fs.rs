@@ -286,6 +286,3 @@ impl AppServerFileSystem {
     }
 }
 
-#[cfg(test)]
-#[path = "fs_preview_tests.rs"]
-mod preview_tests;

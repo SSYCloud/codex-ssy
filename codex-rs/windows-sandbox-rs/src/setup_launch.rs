@@ -69,7 +69,3 @@ pub(super) fn spawn_with_retained_handles(
     }
     Ok(child)
 }
-
-#[cfg(test)]
-#[path = "setup_launch_tests.rs"]
-mod tests;

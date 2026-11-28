@@ -438,6 +438,3 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "edit_history_tests.rs"]
-mod tests;

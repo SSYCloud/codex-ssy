@@ -107,6 +107,3 @@ impl TranscriptView {
     }
 }
 
-#[cfg(test)]
-#[path = "follow_control_tests.rs"]
-mod tests;

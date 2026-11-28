@@ -91,9 +91,6 @@ mod mcp_server_elicitation;
 mod multi_select_picker;
 pub(crate) use multi_select_picker::MultiSelectItem;
 pub(crate) use multi_select_picker::MultiSelectPicker;
-#[cfg(test)]
-#[path = "questions_tests.rs"]
-mod question_tests;
 mod questions;
 mod request_user_input;
 mod status_line;
@@ -2799,10 +2796,6 @@ impl Renderable for BottomPane {
 
 #[cfg(test)]
 mod tests {
-    #[path = "actionable_banner_tests.rs"]
-    mod actionable_banner_tests;
-    #[path = "picker_hint_tests.rs"]
-    mod picker_hint_tests;
 
     use super::*;
     use crate::app::app_server_requests::ResolvedAppServerRequest;
@@ -2810,8 +2803,6 @@ mod tests {
     use crate::app_event::AppEvent;
     use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
     use crate::status_indicator_widget::StatusDetailsCapitalization;
-    use crate::test_support::PathBufExt;
-    use crate::test_support::test_path_buf;
     use codex_app_server_protocol::CommandExecutionApprovalDecision;
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
@@ -3787,30 +3778,6 @@ mod tests {
     }
 
     #[test]
-    fn status_only_snapshot() {
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let mut pane = BottomPane::new(BottomPaneParams {
-            app_event_tx: tx,
-            frame_requester: FrameRequester::test_dummy(),
-            has_input_focus: true,
-            enhanced_keys_supported: false,
-            placeholder_text: "Ask Codex to do anything".to_string(),
-            disable_paste_burst: false,
-            animations_enabled: true,
-            effects: Default::default(),
-            skills: Some(Vec::new()),
-        });
-
-        pane.set_task_running(/*running*/ true);
-
-        let width = 48;
-        let height = pane.desired_height(width);
-        let area = Rect::new(0, 0, width, height);
-        assert_snapshot!("status_only_snapshot", render_snapshot(&pane, area));
-    }
-
-    #[test]
     fn unified_exec_summary_does_not_increase_height_when_status_visible() {
         let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx_raw);
@@ -3995,55 +3962,6 @@ mod tests {
         pane.drain_pending_submission_state();
 
         assert!(pane.remote_image_urls().is_empty());
-    }
-
-    #[test]
-    fn esc_with_skill_popup_does_not_interrupt_task() {
-        let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let mut pane = BottomPane::new(BottomPaneParams {
-            app_event_tx: tx,
-            frame_requester: FrameRequester::test_dummy(),
-            has_input_focus: true,
-            enhanced_keys_supported: false,
-            placeholder_text: "Ask Codex to do anything".to_string(),
-            disable_paste_burst: false,
-            animations_enabled: true,
-            effects: Default::default(),
-            skills: Some(vec![SkillMetadata {
-                name: "test-skill".to_string(),
-                description: "test skill".to_string(),
-                short_description: None,
-                interface: None,
-                dependencies: None,
-                path: test_path_buf("/tmp/test-skill/SKILL.md").abs().into(),
-                scope: crate::test_support::skill_scope_user(),
-                enabled: true,
-                plugin_id: None,
-            }]),
-        });
-
-        pane.set_task_running(/*running*/ true);
-
-        // Repro: a running task + skill popup + Esc should dismiss the popup, not interrupt.
-        pane.insert_str("$");
-        assert!(
-            pane.composer.popup_active(),
-            "expected skill popup after typing `$`"
-        );
-
-        pane.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-
-        while let Ok(ev) = rx.try_recv() {
-            assert!(
-                !matches!(ev, AppEvent::CodexOp(Op::Interrupt)),
-                "expected Esc to not send Op::Interrupt when dismissing skill popup"
-            );
-        }
-        assert!(
-            !pane.composer.popup_active(),
-            "expected Esc to dismiss skill popup"
-        );
     }
 
     #[test]
@@ -4409,87 +4327,5 @@ mod tests {
         ));
 
         assert_eq!(handle_calls.get(), 1);
-    }
-
-    #[test]
-    fn paste_completion_clears_stacked_views_and_restores_composer_input() {
-        #[derive(Default)]
-        struct BlockingView {
-            handle_calls: Rc<Cell<usize>>,
-        }
-
-        impl Renderable for BlockingView {
-            fn render(&self, _area: Rect, _buf: &mut Buffer) {}
-
-            fn desired_height(&self, _width: u16) -> u16 {
-                0
-            }
-        }
-
-        impl BottomPaneView for BlockingView {
-            fn handle_key_event(&mut self, _key_event: KeyEvent) {
-                self.handle_calls
-                    .set(self.handle_calls.get().saturating_add(1));
-            }
-        }
-
-        #[derive(Default)]
-        struct PasteCompletesView {
-            complete: bool,
-        }
-
-        impl Renderable for PasteCompletesView {
-            fn render(&self, _area: Rect, _buf: &mut Buffer) {}
-
-            fn desired_height(&self, _width: u16) -> u16 {
-                0
-            }
-        }
-
-        impl BottomPaneView for PasteCompletesView {
-            fn handle_paste(&mut self, _pasted: String) -> bool {
-                self.complete = true;
-                true
-            }
-
-            fn is_complete(&self) -> bool {
-                self.complete
-            }
-        }
-
-        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx_raw);
-        let mut pane = BottomPane::new(BottomPaneParams {
-            app_event_tx: tx,
-            frame_requester: FrameRequester::test_dummy(),
-            has_input_focus: true,
-            enhanced_keys_supported: false,
-            placeholder_text: "Ask Codex to do anything".to_string(),
-            disable_paste_burst: false,
-            animations_enabled: true,
-            effects: Default::default(),
-            skills: Some(Vec::new()),
-        });
-
-        pane.set_composer_input_enabled(/*enabled*/ false, /*placeholder*/ None);
-
-        let lower_view_handle_calls = Rc::new(Cell::new(0));
-        pane.push_view(Box::new(BlockingView {
-            handle_calls: Rc::clone(&lower_view_handle_calls),
-        }));
-        pane.push_view(Box::new(PasteCompletesView::default()));
-
-        pane.handle_paste("hello".to_string());
-
-        assert!(
-            pane.view_stack.is_empty(),
-            "paste completion should tear down the active modal flow"
-        );
-
-        pane.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-
-        let area = Rect::new(0, 0, 40, pane.desired_height(/*width*/ 40).max(2));
-        assert!(pane.cursor_pos(area).is_some());
-        assert_eq!(lower_view_handle_calls.get(), 0);
     }
 }

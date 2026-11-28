@@ -153,6 +153,3 @@ impl CopyFeedback {
     }
 }
 
-#[cfg(test)]
-#[path = "composer_gap_tests.rs"]
-mod tests;

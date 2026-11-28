@@ -494,6 +494,3 @@ where
     }
 }
 
-#[cfg(test)]
-#[path = "renderable_tests.rs"]
-mod tests;

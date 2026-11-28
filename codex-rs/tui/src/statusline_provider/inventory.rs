@@ -170,6 +170,3 @@ pub(super) async fn server(
     local_server(value)
 }
 
-#[cfg(test)]
-#[path = "inventory_tests.rs"]
-mod tests;

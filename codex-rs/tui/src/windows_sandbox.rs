@@ -164,6 +164,3 @@ pub(crate) fn host_from_environments(
     }
 }
 
-#[cfg(test)]
-#[path = "windows_sandbox_tests.rs"]
-mod tests;

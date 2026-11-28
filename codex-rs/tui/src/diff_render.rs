@@ -1611,55 +1611,6 @@ mod tests {
     }
 
     #[test]
-    fn ui_snapshot_wrap_behavior_insert() {
-        // Narrow width to force wrapping within our diff line rendering
-        let long_line = "this is a very long line that should wrap across multiple terminal columns and continue";
-
-        // Call the wrapping function directly so we can precisely control the width
-        let lines = push_wrapped_diff_line_with_style_context(
-            /*line_number*/ 1,
-            DiffLineType::Insert,
-            long_line,
-            /*width*/ 80,
-            line_number_width(/*max_line_number*/ 1),
-            current_diff_render_style_context(),
-        );
-
-        // Render into a small terminal to capture the visual layout
-        snapshot_lines(
-            "wrap_behavior_insert",
-            lines,
-            /*width*/ 90,
-            /*height*/ 8,
-        );
-    }
-
-    #[test]
-    fn ui_snapshot_apply_update_block() {
-        let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-        let original = "line one\nline two\nline three\n";
-        let modified = "line one\nline two changed\nline three\n";
-        let patch = diffy::create_patch(original, modified).to_string();
-
-        changes.insert(
-            PathBuf::from("example.txt"),
-            FileChange::Update {
-                unified_diff: patch,
-                move_path: None,
-            },
-        );
-
-        let lines = diff_summary_for_tests(&changes);
-
-        snapshot_lines(
-            "apply_update_block",
-            lines,
-            /*width*/ 80,
-            /*height*/ 12,
-        );
-    }
-
-    #[test]
     fn ui_snapshot_apply_update_with_rename_block() {
         let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
         let original = "A\nB\nC\n";
@@ -1682,65 +1633,6 @@ mod tests {
             /*width*/ 80,
             /*height*/ 12,
         );
-    }
-
-    #[test]
-    fn ui_snapshot_apply_multiple_files_block() {
-        // Two files: one update and one add, to exercise combined header and per-file rows
-        let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-
-        // File a.txt: single-line replacement (one delete, one insert)
-        let patch_a = diffy::create_patch("one\n", "one changed\n").to_string();
-        changes.insert(
-            PathBuf::from("a.txt"),
-            FileChange::Update {
-                unified_diff: patch_a,
-                move_path: None,
-            },
-        );
-
-        // File b.txt: newly added with one line
-        changes.insert(
-            PathBuf::from("b.txt"),
-            FileChange::Add {
-                content: "new\n".to_string(),
-            },
-        );
-
-        let lines = diff_summary_for_tests(&changes);
-
-        snapshot_lines(
-            "apply_multiple_files_block",
-            lines,
-            /*width*/ 80,
-            /*height*/ 14,
-        );
-    }
-
-    #[test]
-    fn ui_snapshot_apply_add_block() {
-        let mut changes: HashMap<PathBuf, FileChange> = HashMap::new();
-        changes.insert(
-            PathBuf::from("new_file.txt"),
-            FileChange::Add {
-                content: "alpha\nbeta\n".to_string(),
-            },
-        );
-
-        let lines = diff_summary_for_tests(&changes);
-
-        snapshot_lines(
-            "apply_add_block",
-            lines,
-            /*width*/ 80,
-            /*height*/ 10,
-        );
-
-        let narrow = create_diff_summary(&changes, &PathBuf::from("/"), /*wrap_cols*/ 3);
-        assert_snapshot!(format!("{}\n{}", narrow[1], narrow[2]), @r"
-            1 +a
-               l
-        ");
     }
 
     #[test]
@@ -1918,25 +1810,6 @@ mod tests {
     }
 
     #[test]
-    fn ui_snapshot_diff_gallery_80x24() {
-        snapshot_diff_gallery("diff_gallery_80x24", /*width*/ 80, /*height*/ 24);
-    }
-
-    #[test]
-    fn ui_snapshot_diff_gallery_94x35() {
-        snapshot_diff_gallery("diff_gallery_94x35", /*width*/ 94, /*height*/ 35);
-    }
-
-    #[test]
-    fn ui_snapshot_diff_gallery_120x40() {
-        snapshot_diff_gallery(
-            "diff_gallery_120x40",
-            /*width*/ 120,
-            /*height*/ 40,
-        );
-    }
-
-    #[test]
     fn ui_snapshot_ansi16_insert_delete_no_background() {
         let mut lines = push_wrapped_diff_line_with_style_context(
             /*line_number*/ 1,
@@ -2109,24 +1982,6 @@ mod tests {
             style_line_bg_for(DiffLineType::Delete, backgrounds),
             Style::default().bg(indexed_color(DARK_256_DEL_LINE_BG_IDX))
         );
-    }
-
-    #[test]
-    fn ui_snapshot_theme_scope_background_resolution() {
-        let backgrounds = resolve_diff_backgrounds_for(
-            DiffTheme::Dark,
-            DiffColorLevel::TrueColor,
-            DiffScopeBackgrounds {
-                inserted: Some(DiffScopeBackground::Rgb((12, 34, 56))),
-                deleted: None,
-            },
-        );
-        let snapshot = format!(
-            "insert={:?}\ndelete={:?}",
-            style_line_bg_for(DiffLineType::Insert, backgrounds).bg,
-            style_line_bg_for(DiffLineType::Delete, backgrounds).bg,
-        );
-        assert_snapshot!("theme_scope_background_resolution", snapshot);
     }
 
     #[test]

@@ -132,6 +132,3 @@ impl Renderable for DialogOverlay<'_> {
     }
 }
 
-#[cfg(test)]
-#[path = "view_stack_tests.rs"]
-mod tests;

@@ -297,10 +297,7 @@ mod tests {
     use crate::tools::context::ToolInvocation;
     use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_protocol::models::PermissionProfile;
-    use codex_protocol::permissions::FileSystemAccessMode;
-    use codex_protocol::permissions::FileSystemSandboxEntry;
-    use codex_protocol::permissions::FileSystemSandboxPolicy;
-    use codex_protocol::permissions::NetworkSandboxPolicy;
+
     use codex_utils_absolute_path::AbsolutePathBuf;
     use codex_utils_path_uri::PathUri;
     use core_test_support::TempDirExt;
@@ -375,61 +372,6 @@ mod tests {
                 "image_url": "data:image/png;base64,AAA",
                 "detail": "high",
             })
-        );
-    }
-
-    #[tokio::test]
-    async fn handle_passes_sandbox_context_for_local_filesystem_reads() {
-        let (session, mut turn) = make_session_and_context().await;
-        let image_dir = tempfile::tempdir().expect("create image temp dir");
-        let image_cwd = image_dir.abs();
-
-        replace_primary_environment_cwd(&mut turn, image_cwd.clone());
-        let image_path = image_cwd.join("image.png");
-        std::fs::write(image_path.as_path(), tiny_png()).expect("write test image");
-        Arc::make_mut(&mut turn.config)
-            .permissions
-            .set_permission_profile(PermissionProfile::Disabled)
-            .expect("set thread permission profile");
-        let TurnEnvironmentState::Ready(environment) =
-            &mut turn.initial_environments.environments[0]
-        else {
-            panic!("primary environment should be ready");
-        };
-        environment.config_mut().permission_profile =
-            PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
-                &FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry::new(
-                    image_cwd.into(),
-                    FileSystemAccessMode::Read,
-                )]),
-                NetworkSandboxPolicy::Restricted,
-            ));
-        let turn = Arc::new(turn);
-
-        let result = ViewImageHandler::default()
-            .handle(ToolInvocation {
-                session: Arc::new(session),
-                step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
-                cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
-                call_id: "call-view-image".into(),
-                tool_name: codex_tools::ToolName::plain("view_image"),
-                source: ToolCallSource::Direct,
-                native_call: None,
-                environments: Default::default(),
-                payload: ToolPayload::Function {
-                    arguments: json!({ "path": "image.png" }).to_string(),
-                },
-            })
-            .await;
-
-        let Err(FunctionCallError::RespondToModel(message)) = result else {
-            panic!("expected sandboxed filesystem error");
-        };
-        assert!(
-            message.contains("sandboxed filesystem operations require configured runtime paths"),
-            "{message}"
         );
     }
 

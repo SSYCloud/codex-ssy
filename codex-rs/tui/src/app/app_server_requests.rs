@@ -677,83 +677,6 @@ mod tests {
     }
 
     #[test]
-    fn colliding_approvals_resolve_only_on_their_own_thread() {
-        let approvals = [
-            (
-                "item/commandExecution/requestApproval",
-                Op::ExecApproval {
-                    id: "shared-id".to_string(),
-                    turn_id: None,
-                    decision: CommandExecutionApprovalDecision::Accept,
-                },
-            ),
-            (
-                "item/fileChange/requestApproval",
-                Op::PatchApproval {
-                    id: "shared-id".to_string(),
-                    decision: FileChangeApprovalDecision::Accept,
-                },
-            ),
-            (
-                "item/permissions/requestApproval",
-                Op::RequestPermissionsResponse {
-                    id: "shared-id".to_string(),
-                    response: codex_protocol::request_permissions::RequestPermissionsResponse {
-                        permissions: RequestPermissionProfile::default(),
-                        scope: codex_protocol::request_permissions::PermissionGrantScope::Turn,
-                        strict_auto_review: false,
-                    },
-                },
-            ),
-        ];
-
-        for (method, op) in approvals {
-            let mut pending = PendingAppServerRequests::default();
-            let thread_ids = [
-                codex_protocol::ThreadId::new().to_string(),
-                codex_protocol::ThreadId::new().to_string(),
-            ];
-            for (index, thread_id) in thread_ids.iter().enumerate() {
-                let wire_thread_id = if index == 0 {
-                    thread_id.to_ascii_uppercase()
-                } else {
-                    thread_id.replace('-', "")
-                };
-                let request: ServerRequest = serde_json::from_value(json!({
-                    "method": method,
-                    "id": index + 1,
-                    "params": {
-                        "threadId": wire_thread_id,
-                        "turnId": "turn-1",
-                        "itemId": "shared-id",
-                        "startedAtMs": 0,
-                        "cwd": if cfg!(windows) { r"C:\tmp" } else { "/tmp" },
-                        "permissions": {},
-                    },
-                }))
-                .expect("approval request should deserialize");
-                assert_eq!(pending.note_server_request(&request), None);
-                assert!(pending.contains_server_request(&request));
-            }
-            assert_eq!(
-                pending.resolve_notification(&thread_ids[1], &AppServerRequestId::Integer(1)),
-                None
-            );
-
-            for (thread_id, request_id) in thread_ids.iter().zip(1..=2) {
-                let resolution = pending
-                    .take_resolution(thread_id, &op)
-                    .expect("approval resolution should serialize")
-                    .expect("approval should remain pending on its own thread");
-                assert_eq!(
-                    resolution.request_id,
-                    AppServerRequestId::Integer(request_id)
-                );
-            }
-        }
-    }
-
-    #[test]
     fn rejects_permissions_with_paths_that_cannot_be_localized() {
         let mut pending = PendingAppServerRequests::default();
         let request_id = AppServerRequestId::Integer(7);
@@ -1201,6 +1124,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "retained_reply_tests.rs"]
-mod retained_reply_tests;

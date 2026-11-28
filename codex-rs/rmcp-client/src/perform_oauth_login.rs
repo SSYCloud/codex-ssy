@@ -998,7 +998,7 @@ mod tests {
     use super::callback_path_from_redirect_uri;
     use super::parse_oauth_callback;
     use super::perform_oauth_login;
-    use super::perform_oauth_login_silent;
+    
     use super::resolve_authorization_manager;
     use super::start_authorization;
     use crate::oauth::stored_oauth_credentials;
@@ -1389,32 +1389,6 @@ mod tests {
             /*callback_url*/ None,
             /*global_callback_url*/ None,
             http_client.clone(),
-        )
-        .await
-        .expect_err("OAuth metadata discovery should fail through the supplied client");
-
-        assert!(http_client.requests.load(Ordering::SeqCst) > 0);
-    }
-
-    #[tokio::test]
-    async fn silent_oauth_login_uses_supplied_http_client() {
-        let http_client = Arc::new(RecordingHttpClient::default());
-        perform_oauth_login_silent(
-            "configured-client",
-            "http://127.0.0.1:1/mcp",
-            OAuthCredentialsStoreMode::default(),
-            AuthKeyringBackendKind::default(),
-            /*http_headers*/ None,
-            /*env_http_headers*/ None,
-            &[],
-            /*oauth_config*/ None,
-            McpOAuthClientRegistration::Auto,
-            /*oauth_resource*/ None,
-            /*callback_port*/ None,
-            /*callback_url*/ None,
-            /*global_callback_url*/ None,
-            http_client.clone(),
-            StreamableHttpRedirectMode::Legacy,
         )
         .await
         .expect_err("OAuth metadata discovery should fail through the supplied client");

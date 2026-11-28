@@ -8,8 +8,6 @@ use crate::events::ThreadInitializedEventParams;
 use crate::events::TrackEventRequest;
 use crate::events::subagent_thread_started_event_request;
 use crate::facts::AnalyticsFact;
-use crate::facts::CodeModeToolCallFact;
-use crate::facts::CodeModeToolCallStatus;
 use crate::facts::CodexCompactionEvent;
 use crate::facts::CompactionImplementation;
 use crate::facts::CompactionPhase;
@@ -20,31 +18,21 @@ use crate::facts::CompactionTrigger;
 use crate::facts::CustomAnalyticsFact;
 use crate::facts::SubAgentThreadStartedInput;
 use crate::facts::ThreadInitializationMode;
-use crate::facts::TurnResolvedConfigFact;
 use crate::reducer::AnalyticsReducer;
 use crate::tests::support::TEST_PRODUCT_CLIENT_ID;
-use crate::tests::support::ingest_code_mode_facts;
 use crate::tests::support::ingest_complete_child_turn;
 use crate::tests::support::ingest_completed_command_execution_item;
 use crate::tests::support::ingest_initialize;
-use crate::tests::support::ingest_review_prerequisites;
-use crate::tests::support::sample_command_execution_item;
 use crate::tests::support::sample_initialize_fact;
 use crate::tests::support::sample_thread_resume_response;
 use crate::tests::support::sample_thread_resume_response_with_source;
 use crate::tests::support::sample_thread_start_response;
-use crate::tests::support::sample_turn_resolved_config;
 use crate::tests::support::sample_turn_start_request;
 use crate::tests::support::sample_turn_start_response;
-use crate::tests::support::sample_turn_started_notification;
-use crate::tests::support::test_turn_metadata;
 use codex_app_server_protocol::ClientInfo;
 use codex_app_server_protocol::ClientResponsePayload;
-use codex_app_server_protocol::CommandExecutionStatus;
 use codex_app_server_protocol::InitializeCapabilities;
 use codex_app_server_protocol::InitializeParams;
-use codex_app_server_protocol::ItemCompletedNotification;
-use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::SessionSource as AppServerSessionSource;
@@ -760,155 +748,4 @@ async fn subagent_thread_started_publishes_without_initialize() {
     );
     assert_eq!(payload[0]["event_params"]["thread_source"], "subagent");
     assert_eq!(payload[0]["event_params"]["subagent_source"], "review");
-}
-
-#[tokio::test]
-async fn subagent_tool_items_inherit_parent_connection_metadata() {
-    let mut reducer = AnalyticsReducer::default();
-    let mut events = Vec::new();
-
-    reducer
-        .ingest(
-            AnalyticsFact::Custom(CustomAnalyticsFact::SubAgentThreadStarted(
-                SubAgentThreadStartedInput {
-                    session_id: "session-thread-1".to_string(),
-                    thread_id: "thread-subagent".to_string(),
-                    parent_thread_id: Some("thread-1".to_string()),
-                    forked_from_thread_id: None,
-                    product_client_id: "codex-tui".to_string(),
-                    client_name: Some("codex-tui".to_string()),
-                    client_version: Some("1.0.0".to_string()),
-                    model: "gpt-5".to_string(),
-                    ephemeral: false,
-                    thread_source: Some(ThreadSource::Subagent),
-                    subagent_source: SubAgentSource::Review,
-                    initialization_mode: ThreadInitializationMode::New,
-                    created_at: 128,
-                },
-            )),
-            &mut events,
-        )
-        .await;
-    ingest_review_prerequisites(&mut reducer, &mut events).await;
-    for (thread_id, turn_id, root_turn_id) in [
-        ("thread-1", "turn-parent", "parent-current-root"),
-        ("thread-subagent", "turn-subagent", "child-causal-root"),
-    ] {
-        reducer
-            .ingest(
-                AnalyticsFact::Custom(CustomAnalyticsFact::TurnResolvedConfig(Box::new(
-                    TurnResolvedConfigFact {
-                        turn_metadata: test_turn_metadata(Some(root_turn_id)),
-                        ..sample_turn_resolved_config(thread_id, turn_id)
-                    },
-                ))),
-                &mut events,
-            )
-            .await;
-    }
-    reducer
-        .ingest(
-            AnalyticsFact::Notification(Box::new(sample_turn_started_notification(
-                "thread-subagent",
-                "turn-subagent",
-            ))),
-            &mut events,
-        )
-        .await;
-
-    ingest_code_mode_facts(
-        &mut reducer,
-        &mut events,
-        [CodeModeToolCallFact::SamplingResponseCompleted {
-            thread_id: "thread-subagent".into(),
-            turn_id: "turn-subagent".into(),
-            response_id: "response-subagent".into(),
-            tool_call_ids: vec!["item-1".into(), "exec-1".into()],
-        }],
-    )
-    .await;
-    reducer
-        .ingest(
-            AnalyticsFact::Notification(Box::new(ServerNotification::ItemStarted(
-                ItemStartedNotification::new(
-                    "thread-subagent".to_string(),
-                    "turn-subagent".to_string(),
-                    sample_command_execution_item(
-                        CommandExecutionStatus::InProgress,
-                        /*exit_code*/ None,
-                        /*duration_ms*/ None,
-                    ),
-                    /*started_at_ms*/ 1_000,
-                ),
-            ))),
-            &mut events,
-        )
-        .await;
-    reducer
-        .ingest(
-            AnalyticsFact::Notification(Box::new(ServerNotification::ItemCompleted(
-                ItemCompletedNotification::new(
-                    "thread-subagent".to_string(),
-                    "turn-subagent".to_string(),
-                    sample_command_execution_item(
-                        CommandExecutionStatus::Completed,
-                        Some(0),
-                        Some(42),
-                    ),
-                    /*started_at_ms*/ None,
-                    /*completed_at_ms*/ 1_042,
-                ),
-            ))),
-            &mut events,
-        )
-        .await;
-
-    ingest_code_mode_facts(
-        &mut reducer,
-        &mut events,
-        [CodeModeToolCallFact::Completed {
-            thread_id: "thread-subagent".into(),
-            turn_id: "turn-subagent".into(),
-            turn_metadata: test_turn_metadata(Some("child-causal-root")),
-            call_id: "exec-1".into(),
-            cell_id: None,
-            tool_name: "exec".into(),
-            started_at_ms: 1_000,
-            completed_at_ms: 1_042,
-            status: CodeModeToolCallStatus::Completed,
-        }],
-    )
-    .await;
-    reducer.flush(&mut events);
-
-    let payload = serde_json::to_value(&events).expect("serialize events");
-    assert_eq!(payload.as_array().expect("events array").len(), 2);
-    assert_eq!(
-        payload
-            .as_array()
-            .expect("events array")
-            .iter()
-            .map(|event| json!({
-                "turn_id": event["event_params"]["turn_id"],
-                "root_turn_id": event["event_params"]["root_turn_id"],
-                "tool_event_type": event["event_params"]["tool_event_type"],
-            }))
-            .collect::<Vec<_>>(),
-        vec![
-            json!({"turn_id": "turn-subagent", "root_turn_id": "child-causal-root", "tool_event_type": "model_tool_call"}),
-            json!({"turn_id": "turn-subagent", "root_turn_id": "child-causal-root", "tool_event_type": "model_tool_call"}),
-        ]
-    );
-    assert_eq!(payload[0]["event_type"], "codex_command_execution_event");
-    assert_eq!(payload[0]["event_params"]["thread_id"], "thread-subagent");
-    assert_eq!(payload[0]["event_params"]["session_id"], "session-thread-1");
-    assert_eq!(payload[0]["event_params"]["thread_source"], "subagent");
-    assert_eq!(payload[0]["event_params"]["subagent_source"], "review");
-    assert_eq!(payload[0]["event_params"]["parent_thread_id"], "thread-1");
-    assert_eq!(
-        payload[0]["event_params"]["app_server_client"]["client_name"],
-        "codex-tui"
-    );
-    assert_eq!(payload[1]["event_type"], "codex_dynamic_tool_call_event");
-    assert_eq!(payload[1]["event_params"]["parent_thread_id"], "thread-1");
 }

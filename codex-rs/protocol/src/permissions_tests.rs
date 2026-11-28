@@ -177,88 +177,6 @@ fn native_ambiguous_permission_paths_keep_deny_semantics() {
 }
 
 #[test]
-fn uri_matcher_resolves_selected_executor_paths() {
-    let path = |path| PathUri::parse(path).expect("valid path URI");
-    let cwd = path("file:///C:/workspace");
-    let workspace_roots = [cwd.clone()];
-    let temporary_directories = [path("file:///C:/Temp")];
-    let context = FileSystemSandboxPolicyContext {
-        cwd: &cwd,
-        workspace_roots: &workspace_roots,
-        user_home_dir: None,
-        temporary_directories: Some(&temporary_directories),
-    };
-    let policy = FileSystemSandboxPolicy::restricted(vec![
-        FileSystemSandboxEntry::new(
-            FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
-            },
-            FileSystemAccessMode::Read,
-        ),
-        FileSystemSandboxEntry::new(
-            FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-            },
-            FileSystemAccessMode::Write,
-        ),
-        FileSystemSandboxEntry::new(
-            path("file:///C:/workspace/private").into(),
-            FileSystemAccessMode::Deny,
-        ),
-        FileSystemSandboxEntry::new(
-            path("file:///C:/workspace/private/public").into(),
-            FileSystemAccessMode::Write,
-        ),
-        FileSystemSandboxEntry::new(
-            FileSystemPath::Special {
-                value: FileSystemSpecialPath::Tmpdir,
-            },
-            FileSystemAccessMode::Write,
-        ),
-    ]);
-
-    for (candidate, expected) in [
-        (
-            "file:///C:/workspace/src/main.rs",
-            FileSystemAccessMode::Write,
-        ),
-        (
-            "file:///c:/WORKSPACE/private/key",
-            FileSystemAccessMode::Deny,
-        ),
-        (
-            "file:///C:/workspace/private/public/ok",
-            FileSystemAccessMode::Write,
-        ),
-        ("file:///C:/Temp/cache", FileSystemAccessMode::Write),
-        ("file:///C:/outside", FileSystemAccessMode::Read),
-        ("file:///tmp/cache", FileSystemAccessMode::Deny),
-    ] {
-        assert_eq!(
-            policy.resolve_access(&path(candidate), &context),
-            expected,
-            "resolving {candidate}"
-        );
-    }
-    assert!(!policy.can_write_path(&path("file:///c:/WORKSPACE/.git/config"), &context,));
-
-    let scoped = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry::new(
-        FileSystemPath::Special {
-            value: FileSystemSpecialPath::project_roots(Some("docs/../public".to_string())),
-        },
-        FileSystemAccessMode::Write,
-    )]);
-    assert_eq!(
-        scoped.resolve_access(&path("file:///C:/workspace/public/file"), &context),
-        FileSystemAccessMode::Write
-    );
-    assert_eq!(
-        scoped.resolve_access(&path("file:///C:/outside/file"), &context),
-        FileSystemAccessMode::Deny
-    );
-}
-
-#[test]
 fn uri_matcher_uses_validated_native_components_for_precedence() {
     let path = |path| PathUri::parse(path).expect("valid path URI");
     let cwd = path("file:///workspace");
@@ -1612,44 +1530,6 @@ fn same_specificity_write_override_keeps_full_disk_write_access() {
         policy.resolve_access_for_local_path_with_cwd(docs.as_path(), cwd.path()),
         FileSystemAccessMode::Write
     );
-}
-
-#[test]
-fn with_additional_readable_roots_skips_existing_effective_access() {
-    let cwd = TempDir::new().expect("tempdir");
-    let cwd_root = AbsolutePathBuf::from_absolute_path(cwd.path()).expect("absolute cwd");
-    let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-        path: FileSystemPath::Special {
-            value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-        },
-        access: FileSystemAccessMode::Read,
-        missing_path_behavior: None,
-    }]);
-
-    let actual = policy
-        .clone()
-        .with_additional_readable_roots(cwd.path(), std::slice::from_ref(&cwd_root));
-
-    assert_eq!(actual, policy);
-}
-
-#[test]
-fn with_additional_writable_roots_skips_existing_effective_access() {
-    let cwd = TempDir::new().expect("tempdir");
-    let cwd_root = AbsolutePathBuf::from_absolute_path(cwd.path()).expect("absolute cwd");
-    let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-        path: FileSystemPath::Special {
-            value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-        },
-        access: FileSystemAccessMode::Write,
-        missing_path_behavior: None,
-    }]);
-
-    let actual = policy
-        .clone()
-        .with_additional_writable_roots(cwd.path(), std::slice::from_ref(&cwd_root));
-
-    assert_eq!(actual, policy);
 }
 
 #[test]

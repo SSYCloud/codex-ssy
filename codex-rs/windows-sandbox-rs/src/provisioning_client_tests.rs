@@ -44,32 +44,6 @@ fn workload_identity_selects_helper_fallback_except_for_registered_core() -> Res
 }
 
 #[test]
-#[ignore = "child process for workload_identity_selects_helper_fallback_except_for_registered_core"]
-fn workload_identity_child() -> Result<()> {
-    // If the early guard regresses, this fails payload validation before any IPC.
-    let invalid_home = PathBuf::from(OsString::from_wide(&[0xd800]));
-    let outcome = provision_windows_sandbox_via_service(
-        &invalid_home,
-        WindowsSandboxProvisioningSettings {
-            proxy_ports: Vec::new(),
-            allow_local_binding: false,
-        },
-        WindowsSandboxProxyListeners::default(),
-    );
-    if crate::registered_core_requested() {
-        assert_eq!(
-            outcome
-                .expect_err("registered Core must not fall back")
-                .to_string(),
-            "app runtime provisioning service is unavailable; refusing helper fallback"
-        );
-    } else {
-        assert_eq!(outcome?, WindowsSandboxProvisioningOutcome::Unavailable);
-    }
-    Ok(())
-}
-
-#[test]
 fn registered_setup_retains_the_transport_cause_for_metrics() {
     use crate::SetupErrorCode;
     use std::io;

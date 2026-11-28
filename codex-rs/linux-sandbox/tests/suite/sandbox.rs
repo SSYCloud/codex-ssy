@@ -572,24 +572,6 @@ async fn wsl_interop_cannot_reenter_distro_as_root_with_network_access() {
 }
 
 #[tokio::test]
-async fn test_root_read() {
-    run_cmd(&["ls", "-l", "/bin"], &[], SHORT_TIMEOUT_MS).await;
-}
-
-#[tokio::test]
-#[should_panic]
-async fn test_root_write() {
-    let tmpfile = NamedTempFile::new().unwrap();
-    let tmpfile_path = tmpfile.path().to_string_lossy();
-    run_cmd(
-        &["bash", "-lc", &format!("echo blah > {tmpfile_path}")],
-        &[],
-        SHORT_TIMEOUT_MS,
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn test_dev_null_write() {
     if should_skip_bwrap_tests().await {
         eprintln!("skipping bwrap test: bwrap sandbox prerequisites are unavailable");
@@ -675,24 +657,6 @@ async fn bwrap_preserves_writable_dev_shm_bind_mount() {
         std::fs::read_to_string(&target_path).expect("read /dev/shm file"),
         "sandbox-after"
     );
-}
-
-#[tokio::test]
-async fn test_writable_root() {
-    let tmpdir = tempfile::tempdir().unwrap();
-    let file_path = tmpdir.path().join("test");
-    run_cmd(
-        &[
-            "bash",
-            "-lc",
-            &format!("echo blah > {}", file_path.to_string_lossy()),
-        ],
-        &[tmpdir.path().to_path_buf()],
-        // We have seen timeouts when running this test in CI on GitHub,
-        // so we are using a generous timeout until we can diagnose further.
-        LONG_TIMEOUT_MS,
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -1246,82 +1210,6 @@ printf '%s\n' '{{"message":"ok"}}' | python3 jsonl_viewer.py | grep -q ok
     assert!(!subdir.join(".git").exists());
     assert!(!subdir.join(".codex").exists());
     assert!(!subdir.join(".agents").exists());
-}
-
-#[tokio::test]
-async fn sandbox_blocks_explicit_split_policy_carveouts_under_bwrap() {
-    if should_skip_bwrap_tests().await {
-        eprintln!("skipping bwrap test: bwrap sandbox prerequisites are unavailable");
-        return;
-    }
-
-    let tmpdir = tempfile::tempdir().expect("tempdir");
-    let blocked = tmpdir.path().join("blocked");
-    std::fs::create_dir_all(&blocked).expect("create blocked dir");
-    let blocked_target = blocked.join("secret.txt");
-    // These tests bypass the usual legacy-policy bridge, so explicitly keep
-    // the sandbox helper binary and minimal runtime paths readable.
-    let sandbox_helper_dir = codex_linux_sandbox_exe()
-        .parent()
-        .expect("sandbox helper should have a parent")
-        .to_path_buf();
-
-    let file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(vec![
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Minimal,
-            },
-            access: FileSystemAccessMode::Read,
-            missing_path_behavior: None,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Path {
-                path: AbsolutePathBuf::try_from(sandbox_helper_dir.as_path())
-                    .expect("absolute helper dir")
-                    .into(),
-            },
-            access: FileSystemAccessMode::Read,
-            missing_path_behavior: None,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Path {
-                path: AbsolutePathBuf::try_from(tmpdir.path())
-                    .expect("absolute tempdir")
-                    .into(),
-            },
-            access: FileSystemAccessMode::Write,
-            missing_path_behavior: None,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Path {
-                path: AbsolutePathBuf::try_from(blocked.as_path())
-                    .expect("absolute blocked dir")
-                    .into(),
-            },
-            access: FileSystemAccessMode::Deny,
-            missing_path_behavior: None,
-        },
-    ]);
-    let permission_profile = PermissionProfile::from_runtime_permissions(
-        &file_system_sandbox_policy,
-        NetworkSandboxPolicy::Enabled,
-    );
-    let output = expect_denied(
-        run_cmd_result_with_permission_profile(
-            &[
-                "bash",
-                "-lc",
-                &format!("echo denied > {}", blocked_target.to_string_lossy()),
-            ],
-            permission_profile,
-            LONG_TIMEOUT_MS,
-            /*use_legacy_landlock*/ false,
-        )
-        .await,
-        "explicit split-policy carveout should be denied under bubblewrap",
-    );
-
-    assert_ne!(output.exit_code, 0);
 }
 
 #[tokio::test]

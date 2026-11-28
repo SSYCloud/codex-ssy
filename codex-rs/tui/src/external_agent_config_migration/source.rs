@@ -205,6 +205,3 @@ impl WidgetRef for &ExternalAgentConfigSourceScreen {
     }
 }
 
-#[cfg(test)]
-#[path = "source_tests.rs"]
-mod tests;

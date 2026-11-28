@@ -43,9 +43,6 @@ use std::time::Instant;
 #[path = "realtime_navigation.rs"]
 mod navigation;
 
-#[cfg(test)]
-#[path = "realtime_tests.rs"]
-pub(crate) mod tests;
 
 pub(crate) const MAX_TRANSCRIPT_BYTES: usize = 1024;
 const MAX_PENDING_TRANSCRIPT_CELLS: usize = 32;

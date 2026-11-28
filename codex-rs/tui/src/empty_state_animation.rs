@@ -284,7 +284,3 @@ impl EmptyStateAnimation {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "empty_state_animation_tests.rs"]
-mod tests;

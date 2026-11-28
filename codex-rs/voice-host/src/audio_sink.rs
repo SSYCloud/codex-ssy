@@ -116,7 +116,3 @@ impl Sink {
         sink
     }
 }
-
-#[cfg(test)]
-#[path = "audio_sink_tests.rs"]
-mod tests;

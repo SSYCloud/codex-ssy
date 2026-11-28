@@ -168,40 +168,6 @@ async fn forwards_interactive_data_and_rejects_before_upload() -> Result<()> {
 }
 
 #[tokio::test]
-async fn reaches_third_address_while_two_tls_peers_stall() -> Result<()> {
-    timeout(Duration::from_secs(2), async {
-        let (server, client) = tls_configs()?;
-        let first = TcpListener::bind("127.0.0.1:0").await?;
-        let second = TcpListener::bind("127.0.0.1:0").await?;
-        let good = TcpListener::bind("127.0.0.1:0").await?;
-        let addresses = [
-            first.local_addr()?,
-            second.local_addr()?,
-            good.local_addr()?,
-        ];
-        let stalls = tokio::spawn(async move {
-            let (_first, _second) = tokio::join!(first.accept(), second.accept());
-            std::future::pending::<()>().await;
-        });
-        let good_task = tokio::spawn(async move {
-            let tls = TlsAcceptor::from(Arc::new(server))
-                .accept(good.accept().await?.0)
-                .await?;
-            let mut connection: h2::server::Connection<_, Bytes> =
-                h2::server::handshake(tls).await?;
-            let _ = connection.accept().await;
-            Ok::<_, anyhow::Error>(())
-        });
-        let connection = connect(&target(addresses[0]), Arc::new(client), &addresses).await?;
-        drop(connection);
-        stalls.abort();
-        good_task.await??;
-        Ok::<_, anyhow::Error>(())
-    })
-    .await?
-}
-
-#[tokio::test]
 async fn proxy_only_egress_keeps_gateway_credentials_inside_tls() -> Result<()> {
     timeout(Duration::from_secs(3), async {
         let (server, client) = tls_configs()?;

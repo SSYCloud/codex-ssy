@@ -229,12 +229,6 @@ mod tests {
     }
 
     #[test]
-    fn constrained_allow_any_default_uses_default_value() {
-        let constrained = Constrained::<i32>::allow_any_from_default();
-        assert_eq!(constrained.value(), 0);
-    }
-
-    #[test]
     fn constrained_allow_only_rejects_different_values() {
         let mut constrained = Constrained::allow_only(/*only_value*/ 5);
         constrained

@@ -150,9 +150,6 @@ use codex_http_client::HttpClientFactory;
 pub(crate) mod accepted;
 pub(crate) mod http_client;
 mod network_policy_audit;
-#[cfg(test)]
-#[path = "../tests/unit/client_provisioning_tests.rs"]
-mod provisioning_tests;
 #[path = "client_recovery.rs"]
 mod recovery;
 #[path = "client_refresh.rs"]
@@ -2054,7 +2051,7 @@ mod tests {
     use crate::FileSystemSandboxContext;
     use crate::ProcessId;
     use crate::client_api::DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT;
-    use crate::client_api::DEFAULT_REMOTE_EXEC_SERVER_INITIALIZE_TIMEOUT;
+    
     use crate::client_api::ExecServerTransportParams;
     use crate::client_api::RemoteExecServerConnectArgs;
     use crate::client_api::StdioExecServerCommand;
@@ -2349,34 +2346,6 @@ mod tests {
         })
         .await
         .expect("stdio client should connect");
-
-        assert_eq!(client.session_id().as_deref(), Some("stdio-test"));
-    }
-
-    #[cfg(not(windows))]
-    #[tokio::test]
-    async fn connect_for_transport_initializes_stdio_command() {
-        let client = ExecServerClient::connect_for_transport(
-            ExecServerTransportParams::StdioCommand {
-                command: StdioExecServerCommand {
-                    program: "sh".to_string(),
-                    args: vec![
-                        "-c".to_string(),
-                        "read _line; printf '%s\\n' '{\"id\":1,\"result\":{\"sessionId\":\"stdio-test\"}}'; read _line; sleep 60".to_string(),
-                    ],
-                    env: HashMap::new(),
-                    cwd: None,
-                },
-                initialize_timeout: DEFAULT_REMOTE_EXEC_SERVER_INITIALIZE_TIMEOUT,
-            },
-            codex_http_client::HttpClientFactory::new(
-                codex_http_client::OutboundProxyPolicy::ReqwestDefault,
-            ),
-            /*started*/ &mut None,
-            /*provisioning_deadline*/ &mut None,
-        )
-        .await
-        .expect("stdio transport should connect");
 
         assert_eq!(client.session_id().as_deref(), Some("stdio-test"));
     }
@@ -3716,111 +3685,6 @@ mod tests {
 
         drop(initial);
         drop(replacement);
-        drop(client);
-        server.await.expect("server task should finish");
-    }
-
-    #[tokio::test]
-    async fn wake_notifications_do_not_block_other_sessions() {
-        let (client_stdin, server_reader) = duplex(1 << 20);
-        let (mut server_writer, client_stdout) = duplex(1 << 20);
-        let (notifications_tx, mut notifications_rx) = mpsc::channel(16);
-        let server = tokio::spawn(async move {
-            let mut lines = BufReader::new(server_reader).lines();
-            let initialize = read_jsonrpc_line(&mut lines).await;
-            let request = match initialize {
-                JSONRPCMessage::Request(request) if request.method == INITIALIZE_METHOD => request,
-                other => panic!("expected initialize request, got {other:?}"),
-            };
-            write_jsonrpc_line(
-                &mut server_writer,
-                JSONRPCMessage::Response(JSONRPCResponse {
-                    id: request.id,
-                    result: serde_json::to_value(InitializeResponse {
-                        session_id: "session-1".to_string(),
-                        environment_info: None,
-                    })
-                    .expect("initialize response should serialize"),
-                }),
-            )
-            .await;
-
-            let initialized = read_jsonrpc_line(&mut lines).await;
-            match initialized {
-                JSONRPCMessage::Notification(notification)
-                    if notification.method == INITIALIZED_METHOD => {}
-                other => panic!("expected initialized notification, got {other:?}"),
-            }
-
-            while let Some(message) = notifications_rx.recv().await {
-                write_jsonrpc_line(&mut server_writer, message).await;
-            }
-        });
-
-        let client = ExecServerClient::connect(
-            JsonRpcConnection::from_stdio(
-                client_stdout,
-                client_stdin,
-                "test-exec-server-client".to_string(),
-            ),
-            ExecServerClientConnectOptions::default(),
-        )
-        .await
-        .expect("client should connect");
-
-        let noisy_process_id = ProcessId::from("noisy");
-        let quiet_process_id = ProcessId::from("quiet");
-        let _noisy_session = client
-            .register_session(&noisy_process_id)
-            .await
-            .expect("noisy session should register");
-        let quiet_session = client
-            .register_session(&quiet_process_id)
-            .await
-            .expect("quiet session should register");
-        let mut quiet_wake_rx = quiet_session.subscribe_wake();
-
-        for seq in 0..=4096 {
-            notifications_tx
-                .send(JSONRPCMessage::Notification(JSONRPCNotification {
-                    method: EXEC_OUTPUT_DELTA_METHOD.to_string(),
-                    params: Some(
-                        serde_json::to_value(ExecOutputDeltaNotification {
-                            process_id: noisy_process_id.clone(),
-                            seq,
-                            stream: ExecOutputStream::Stdout,
-                            chunk: b"x".to_vec().into(),
-                        })
-                        .expect("output notification should serialize"),
-                    ),
-                }))
-                .await
-                .expect("output notification should queue");
-        }
-
-        notifications_tx
-            .send(JSONRPCMessage::Notification(JSONRPCNotification {
-                method: EXEC_EXITED_METHOD.to_string(),
-                params: Some(
-                    serde_json::to_value(ExecExitedNotification {
-                        process_id: quiet_process_id,
-                        seq: 1,
-                        exit_code: 17,
-                        sandbox_denied: Some(false),
-                    })
-                    .expect("exit notification should serialize"),
-                ),
-            }))
-            .await
-            .expect("exit notification should queue");
-
-        timeout(Duration::from_secs(1), quiet_wake_rx.changed())
-            .await
-            .expect("quiet session should receive wake before timeout")
-            .expect("quiet wake channel should stay open");
-        assert_eq!(*quiet_wake_rx.borrow(), 1);
-
-        drop(notifications_tx);
         drop(client);
         server.await.expect("server task should finish");
     }

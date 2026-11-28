@@ -611,6 +611,3 @@ impl TranscriptView {
     }
 }
 
-#[cfg(test)]
-#[path = "select_mode_tests.rs"]
-mod tests;

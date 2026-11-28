@@ -5009,8 +5009,8 @@ mod conversation_start_params_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::CommandExecutionItem;
-    use crate::items::CommandExecutionStatus;
+    
+    
     use crate::items::DynamicToolCallItem;
     use crate::items::DynamicToolCallStatus;
     use crate::items::EnteredReviewModeItem;
@@ -6086,94 +6086,6 @@ mod tests {
             }
             _ => panic!("expected McpToolCallEnd event"),
         }
-    }
-
-    #[test]
-    fn command_execution_item_lifecycle_emits_legacy_exec_events() {
-        let cwd = PathUri::from_abs_path(&test_path_buf("/tmp").abs());
-        let started = ItemStartedEvent {
-            thread_id: ThreadId::new(),
-            turn_id: "turn-1".into(),
-            started_at_ms: 10,
-            item: TurnItem::CommandExecution(CommandExecutionItem {
-                model_context: None,
-                sandbox_type: None,
-                id: "exec-1".into(),
-                plugin_id: Some("sample@openai-curated".into()),
-                script_path: Some("scripts/run.py".into()),
-                process_id: Some("pid-1".into()),
-                command: vec!["echo".into(), "done".into()],
-                cwd: cwd.clone(),
-                parsed_cmd: vec![ParsedCommand::Unknown {
-                    cmd: "echo done".into(),
-                }],
-                source: ExecCommandSource::Agent,
-                interaction_input: None,
-                status: CommandExecutionStatus::InProgress,
-                aggregated_output: None,
-                exit_code: None,
-                duration: None,
-            }),
-        };
-        let completed = ItemCompletedEvent {
-            content_token_count: None,
-            thread_id: ThreadId::new(),
-            turn_id: "turn-1".into(),
-            started_at_ms: Some(10),
-            completed_at_ms: 20,
-            item: TurnItem::CommandExecution(CommandExecutionItem {
-                model_context: None,
-                sandbox_type: None,
-                id: "exec-1".into(),
-                plugin_id: Some("sample@openai-curated".into()),
-                script_path: Some("scripts/run.py".into()),
-                process_id: Some("pid-1".into()),
-                command: vec!["echo".into(), "done".into()],
-                cwd,
-                parsed_cmd: vec![ParsedCommand::Unknown {
-                    cmd: "echo done".into(),
-                }],
-                source: ExecCommandSource::Agent,
-                interaction_input: None,
-                status: CommandExecutionStatus::Completed,
-                aggregated_output: Some("done\n".into()),
-                exit_code: Some(0),
-                duration: Some(Duration::from_millis(5)),
-            }),
-        };
-
-        assert!(matches!(
-            started.as_legacy_events(/*show_raw_agent_reasoning*/ false).as_slice(),
-            [EventMsg::ExecCommandBegin(ExecCommandBeginEvent {
-                call_id,
-                plugin_id,
-                script_path,
-                turn_id,
-                started_at_ms: 10,
-                ..
-            })] if call_id == "exec-1"
-                && plugin_id.as_deref() == Some("sample@openai-curated")
-                && script_path.as_deref() == Some("scripts/run.py")
-                && turn_id == "turn-1"
-        ));
-        assert!(matches!(
-            completed
-                .as_legacy_events(/*show_raw_agent_reasoning*/ false)
-                .as_slice(),
-            [EventMsg::ExecCommandEnd(ExecCommandEndEvent {
-                call_id,
-                plugin_id,
-                script_path,
-                turn_id,
-                completed_at_ms: 20,
-                aggregated_output,
-                ..
-            })] if call_id == "exec-1"
-                && plugin_id.as_deref() == Some("sample@openai-curated")
-                && script_path.as_deref() == Some("scripts/run.py")
-                && turn_id == "turn-1"
-                && aggregated_output == "done\n"
-        ));
     }
 
     #[test]

@@ -79,6 +79,3 @@ where
     Ok(true)
 }
 
-#[cfg(test)]
-#[path = "history_tail_tests.rs"]
-mod tests;

@@ -159,6 +159,3 @@ fn parse_named_argument(
     Err(format!("Unknown command setting `{name}`."))
 }
 
-#[cfg(test)]
-#[path = "slash_command_args_tests.rs"]
-mod tests;

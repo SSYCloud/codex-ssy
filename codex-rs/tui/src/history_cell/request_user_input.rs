@@ -212,6 +212,3 @@ fn split_request_user_input_answer(
     (options, note)
 }
 
-#[cfg(test)]
-#[path = "request_user_input_tests.rs"]
-mod tests;

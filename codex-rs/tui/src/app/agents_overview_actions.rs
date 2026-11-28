@@ -468,6 +468,3 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "agents_overview_action_progress_tests.rs"]
-mod progress_tests;

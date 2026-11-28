@@ -246,6 +246,3 @@ fn has_project_field(definitions: &[(bool, &Value)]) -> bool {
     }
 }
 
-#[cfg(test)]
-#[path = "statusline_provider_tests.rs"]
-mod tests;

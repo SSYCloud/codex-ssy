@@ -150,7 +150,6 @@ codex-message-board = { workspace = true }
 codex-agent-message-board-host = { workspace = true }
 assert_cmd = { workspace = true }
 assert_matches = { workspace = true }
-codex-exec-server-test-support = { workspace = true }
 codex-image-generation-extension = { workspace = true }
 codex-home = { workspace = true }
 codex-mcp-extension = { workspace = true }

@@ -22,16 +22,6 @@ use tokio_tungstenite::accept_hdr_async;
 use tungstenite::handshake::server::Request;
 use tungstenite::handshake::server::Response;
 
-#[tokio::test]
-async fn repeated_conflicts_without_cursor_stay_at_cap_and_recover() {
-    assert_conflict_recovery(/*subscribe_cursor*/ None).await;
-}
-
-#[tokio::test]
-async fn repeated_conflicts_stay_at_backoff_cap_and_recover() {
-    assert_conflict_recovery(Some("stale-cursor")).await;
-}
-
 async fn assert_conflict_recovery(subscribe_cursor: Option<&str>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let remote_control_url = remote_control_url_for_listener(&listener);

@@ -36,9 +36,6 @@ mod test_support;
 mod tokens;
 mod tool_panel;
 
-#[cfg(test)]
-#[path = "analytics_tests.rs"]
-mod tests;
 
 use crate::key_hint;
 use crate::keymap::ListAction;

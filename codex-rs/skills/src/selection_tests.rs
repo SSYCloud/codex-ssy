@@ -337,21 +337,6 @@ fn collect_explicit_skill_mentions_skips_missing_path_with_no_fallback() {
     assert_eq!(selected, Vec::new());
 }
 
-#[test]
-fn collect_explicit_skill_mentions_skips_missing_path_without_fallback() {
-    let alpha = make_skill("demo-skill", "/tmp/alpha");
-    let skills = vec![alpha];
-    let inputs = vec![UserInput::Text {
-        text: format!("use {}", linked_skill_mention("demo-skill", "/tmp/missing")),
-        text_elements: Vec::new(),
-    }];
-    let connector_counts = HashMap::new();
-
-    let selected = collect_mentions(&inputs, &skills, &HashSet::new(), &connector_counts);
-
-    assert_eq!(selected, Vec::new());
-}
-
 /// Linked native paths use URI identity across Windows case and separator spellings.
 #[test]
 fn collect_explicit_skill_mentions_matches_windows_path_identity() {

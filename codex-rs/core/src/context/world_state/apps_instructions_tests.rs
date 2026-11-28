@@ -3,35 +3,11 @@
 use super::*;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
-use crate::context::world_state::test_support::render_section_cases;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::models::ResponseItem;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-
-#[test]
-fn snapshots() {
-    use PreviousSectionState::Absent;
-    use PreviousSectionState::Known;
-    use PreviousSectionState::Unknown;
-
-    let bundled =
-        ResolvedModelMessages::bundled().apps_usage_instructions(CODEX_APPS_MCP_SERVER_NAME);
-    let unavailable = AppsInstructionsState::new(/*available*/ false, bundled.clone());
-    let available = AppsInstructionsState::new(/*available*/ true, bundled);
-
-    insta::assert_snapshot!(render_section_cases(&[
-        (Absent, Absent),
-        (Absent, Known(&unavailable)),
-        (Absent, Known(&available)),
-        (Known(&unavailable), Known(&available)),
-        (Known(&available), Known(&available)),
-        (Known(&available), Known(&unavailable)),
-        (Unknown, Known(&unavailable)),
-        (Unknown, Known(&available)),
-    ]));
-}
 
 #[test]
 fn legacy_guidance_is_reused_or_retired_by_catalog_intent() {

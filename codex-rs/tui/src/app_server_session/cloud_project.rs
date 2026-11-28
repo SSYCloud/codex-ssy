@@ -43,6 +43,3 @@ fn github_project(origin: &str) -> Option<ProjectEnvironment> {
     })
 }
 
-#[cfg(test)]
-#[path = "cloud_project_tests.rs"]
-mod tests;

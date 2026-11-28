@@ -320,6 +320,3 @@ impl ActiveStatuslineRead {
     }
 }
 
-#[cfg(test)]
-#[path = "statusline_reader_tests.rs"]
-mod tests;

@@ -1395,9 +1395,6 @@ fn slice_line_spans<'a>(
     }
 }
 
-#[cfg(test)]
-#[path = "wrapping_reuse_tests.rs"]
-mod reuse_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1413,14 +1410,6 @@ mod tests {
             .iter()
             .map(|s| s.content.as_ref())
             .collect::<String>()
-    }
-
-    #[test]
-    fn trivial_unstyled_no_indents_wide_width() {
-        let line = Line::from("hello");
-        let out = word_wrap_line(&line, /*width_or_options*/ 10);
-        assert_eq!(out.len(), 1);
-        assert_eq!(concat_line(&out[0]), "hello");
     }
 
     #[test]

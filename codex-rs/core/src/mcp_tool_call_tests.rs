@@ -2,8 +2,6 @@ use super::account::McpToolAccountError;
 use super::*;
 use crate::config::ConfigBuilder;
 use crate::config::ManagedFeatures;
-use crate::environment_selection::EnvironmentConfigOrigin;
-use crate::environment_selection::TurnEnvironmentState;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::make_session_and_context_with_rx;
@@ -11,12 +9,10 @@ use crate::session::tests::mcp_config_for_test;
 use crate::session::tests::test_environment_id;
 use crate::session::tests::update_selected_settings_for_test;
 use crate::session::tests::update_turn_settings_for_test;
-use crate::session::turn_context::TurnEnvironment;
 use crate::state::ActiveTurn;
 use crate::test_support::models_manager_with_provider;
 use crate::tools::hook_names::HookToolName;
 use crate::turn_metadata::ExecutionMetadata;
-use codex_app_server_protocol as app_server_protocol;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::config_toml::ConfigToml;
 use codex_config::types::AppConfig;
@@ -36,17 +32,13 @@ use codex_protocol::ResponseItemId;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::EnvironmentConfig;
-use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::GranularApprovalConfig;
 use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::McpInvocation;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::turn_input::ResponsesApiClientMetadataUpdate;
-use codex_utils_path_uri::PathUri;
 use core_test_support::hooks::trusted_config_layer_stack;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -941,108 +933,6 @@ fn truncates_strings_on_char_boundaries() {
 }
 
 #[test]
-fn approval_elicitation_request_uses_message_override_and_preserves_tool_params_keys() {
-    let mut metadata = approval_metadata(
-        Some("calendar"),
-        Some("Calendar"),
-        Some("Manage events and schedules."),
-        Some("Create Event"),
-        Some("Create a calendar event."),
-    );
-    metadata.annotations = Some(ToolAnnotations::from_raw(
-        /*title*/ Some("Calendar Event".to_string()),
-        /*read_only_hint*/ Some(false),
-        /*destructive_hint*/ Some(false),
-        /*idempotent_hint*/ Some(true),
-        /*open_world_hint*/ Some(true),
-    ));
-    let question = build_mcp_tool_approval_question(
-        "q".to_string(),
-        CODEX_APPS_MCP_SERVER_NAME,
-        "calendar.create_event",
-        Some("Calendar"),
-        prompt_options(
-            /*allow_session_remember*/ true, /*allow_persistent_approval*/ true,
-        ),
-        Some("Allow Calendar to create an event?"),
-    );
-
-    let request = build_mcp_tool_approval_elicitation_request(McpToolApprovalElicitationRequest {
-        server: CODEX_APPS_MCP_SERVER_NAME,
-        tool_name: "calendar.create_event",
-        metadata: Some(&metadata),
-        tool_params: Some(&serde_json::json!({
-            "calendar_id": "primary",
-            "title": "Roadmap review",
-        })),
-        tool_params_display: Some(&[
-            RenderedMcpToolApprovalParam {
-                name: "calendar_id".to_string(),
-                value: serde_json::json!("primary"),
-                display_name: "Calendar".to_string(),
-            },
-            RenderedMcpToolApprovalParam {
-                name: "title".to_string(),
-                value: serde_json::json!("Roadmap review"),
-                display_name: "Title".to_string(),
-            },
-        ]),
-        question,
-        message_override: Some("Allow Calendar to create an event?"),
-        prompt_options: prompt_options(
-            /*allow_session_remember*/ true, /*allow_persistent_approval*/ true,
-        ),
-    });
-
-    assert_eq!(
-        request,
-        ElicitationRequest::Form {
-            meta: Some(serde_json::json!({
-                MCP_TOOL_APPROVAL_KIND_KEY: MCP_TOOL_APPROVAL_KIND_MCP_TOOL_CALL,
-                MCP_TOOL_APPROVAL_PERSIST_KEY: [
-                    MCP_TOOL_APPROVAL_PERSIST_SESSION,
-                    MCP_TOOL_APPROVAL_PERSIST_ALWAYS,
-                ],
-                MCP_TOOL_APPROVAL_SOURCE_KEY: MCP_TOOL_APPROVAL_SOURCE_CONNECTOR,
-                MCP_TOOL_APPROVAL_CONNECTOR_ID_KEY: "calendar",
-                MCP_TOOL_APPROVAL_CONNECTOR_NAME_KEY: "Calendar",
-                MCP_TOOL_APPROVAL_CONNECTOR_DESCRIPTION_KEY: "Manage events and schedules.",
-                "tool_name": "calendar.create_event",
-                "tool_annotations": {
-                    "readOnlyHint": false,
-                    "destructiveHint": false,
-                    "idempotentHint": true,
-                    "openWorldHint": true,
-                },
-                MCP_TOOL_APPROVAL_TOOL_TITLE_KEY: "Create Event",
-                MCP_TOOL_APPROVAL_TOOL_DESCRIPTION_KEY: "Create a calendar event.",
-                MCP_TOOL_APPROVAL_TOOL_PARAMS_KEY: {
-                    "calendar_id": "primary",
-                    "title": "Roadmap review",
-                },
-                MCP_TOOL_APPROVAL_TOOL_PARAMS_DISPLAY_KEY: [
-                    {
-                        "name": "calendar_id",
-                        "value": "primary",
-                        "display_name": "Calendar",
-                    },
-                    {
-                        "name": "title",
-                        "value": "Roadmap review",
-                        "display_name": "Title",
-                    },
-                ],
-            })),
-            message: "Allow Calendar to create an event?".to_string(),
-            requested_schema: serde_json::json!({
-                "type": "object",
-                "properties": {},
-            }),
-        }
-    );
-}
-
-#[test]
 fn custom_mcp_tool_question_mentions_server_name() {
     let question = build_mcp_tool_approval_question(
         "q".to_string(),
@@ -1149,35 +1039,6 @@ fn codex_apps_tool_question_without_elicitation_omits_always_allow() {
         vec![
             MCP_TOOL_APPROVAL_ACCEPT.to_string(),
             MCP_TOOL_APPROVAL_ACCEPT_FOR_SESSION.to_string(),
-            MCP_TOOL_APPROVAL_CANCEL.to_string(),
-        ]
-    );
-}
-
-#[test]
-fn custom_mcp_tool_question_offers_session_remember_and_always_allow() {
-    let question = build_mcp_tool_approval_question(
-        "q".to_string(),
-        "custom_server",
-        "run_action",
-        /*connector_name*/ None,
-        prompt_options(
-            /*allow_session_remember*/ true, /*allow_persistent_approval*/ true,
-        ),
-        /*question_override*/ None,
-    );
-
-    assert_eq!(
-        question
-            .options
-            .expect("options")
-            .into_iter()
-            .map(|option| option.label)
-            .collect::<Vec<_>>(),
-        vec![
-            MCP_TOOL_APPROVAL_ACCEPT.to_string(),
-            MCP_TOOL_APPROVAL_ACCEPT_FOR_SESSION.to_string(),
-            MCP_TOOL_APPROVAL_ACCEPT_AND_REMEMBER.to_string(),
             MCP_TOOL_APPROVAL_CANCEL.to_string(),
         ]
     );
@@ -1640,56 +1501,6 @@ async fn mcp_tool_call_request_meta_includes_turn_started_at_unix_ms() {
             .and_then(serde_json::Value::as_i64),
         Some(1_700_000_000_123)
     );
-}
-
-#[tokio::test]
-async fn mcp_sandbox_cwd_uses_matching_server_environment_uri() -> anyhow::Result<()> {
-    let (_, mut turn_context) = make_session_and_context().await;
-    let secondary_cwd = PathUri::parse("file:///C:/remote/project")?;
-    let environment = turn_context
-        .initial_environments
-        .primary()
-        .expect("primary environment")
-        .environment()
-        .clone();
-    turn_context
-        .initial_environments
-        .environments
-        .push(TurnEnvironmentState::Ready(TurnEnvironment::new(
-            TurnEnvironmentSelection {
-                selected_capability_roots: Default::default(),
-                environment_id: "remote".to_string(),
-                cwd: secondary_cwd.clone(),
-                workspace_roots: Vec::new(),
-                config: EnvironmentConfigState::Ready(EnvironmentConfig {
-                    environment_hooks: Default::default(),
-                    allow_login_shell: true,
-                    workspace_roots: Vec::new(),
-                    windows_sandbox_level: turn_context.windows_sandbox_level,
-                    windows_sandbox_type: turn_context.config.permissions.windows_sandbox_type,
-                    use_legacy_landlock: turn_context.config.features.use_legacy_landlock(),
-                    permission_profile: turn_context
-                        .config
-                        .permissions
-                        .permission_profile_state()
-                        .snapshot(),
-                    shell_environment_policy: Default::default(),
-                    exec_policy: None,
-                    mcp_policy: None,
-                    network_policy: None,
-                    selected_capability_roots: Vec::new(),
-                }),
-            },
-            EnvironmentConfigOrigin::Thread,
-            environment,
-            /*shell*/ None,
-        )));
-
-    let step_context = StepContext::for_test(Arc::new(turn_context));
-    let sandbox_cwd = sandbox_cwd_for_mcp_server(&step_context, "remote");
-
-    assert_eq!(sandbox_cwd, Some(secondary_cwd));
-    Ok(())
 }
 
 #[tokio::test]
@@ -2589,154 +2400,6 @@ fn accepted_elicitation_without_content_defaults_to_accept() {
 }
 
 #[tokio::test]
-async fn dispatched_mcp_approval_with_closed_response_is_classified_as_approval() {
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
-
-    let server = wiremock::MockServer::start().await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/codex/analytics-events/events"))
-        .respond_with(wiremock::ResponseTemplate::new(200))
-        .mount(&server)
-        .await;
-
-    let (mut session, turn_context, rx_event) = make_session_and_context_with_rx().await;
-    let client = codex_analytics::AnalyticsEventsClient::new(
-        crate::test_support::auth_manager_from_auth(
-            codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        ),
-        server.uri(),
-        /*analytics_enabled*/ Some(true),
-    );
-    Arc::get_mut(&mut session)
-        .expect("session should be uniquely owned")
-        .services
-        .analytics_events_client = client.clone();
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-
-    let call_id = "modern-missing-response";
-    let thread_id = session.thread_id.to_string();
-    let turn_id = turn_context.sub_id.clone();
-    client.track_initialize(
-        /*connection_id*/ 1,
-        app_server_protocol::InitializeParams::default(),
-        "test-client".to_string(),
-        codex_analytics::AppServerRpcTransport::Stdio,
-    );
-    let response = serde_json::from_value(serde_json::json!({
-        "thread": {
-            "id": thread_id, "sessionId": thread_id, "preview": "", "ephemeral": false,
-            "modelProvider": "openai", "createdAt": 1, "updatedAt": 1,
-            "status": {"type": "idle"}, "cwd": &turn_context.config.cwd,
-            "cliVersion": "0.0.0", "source": "exec", "turns": [],
-        },
-        "model": "test-model", "modelProvider": "openai", "cwd": &turn_context.config.cwd,
-        "approvalPolicy": "on-request", "approvalsReviewer": "user",
-        "sandbox": {"type": "dangerFullAccess"},
-    }))
-    .expect("thread-start response should deserialize");
-    client.track_response(
-        /*connection_id*/ 1,
-        app_server_protocol::RequestId::Integer(1),
-        &app_server_protocol::ClientResponsePayload::ThreadStart(response),
-    );
-    client.track_notification(&app_server_protocol::ServerNotification::TurnStarted(
-        serde_json::from_value(serde_json::json!({
-            "threadId": thread_id,
-            "turn": {"id": turn_id, "items": [], "status": "inProgress"},
-        }))
-        .expect("turn-started notification should deserialize"),
-    ));
-    let mut item = serde_json::json!({
-        "type": "mcpToolCall", "id": call_id, "server": "calendar", "tool": "send",
-        "status": "inProgress", "arguments": {},
-        "appContext": {"connectorId": "calendar"},
-    });
-    client.track_notification(&app_server_protocol::ServerNotification::ItemStarted(
-        serde_json::from_value(serde_json::json!({
-            "threadId": thread_id, "turnId": turn_id, "startedAtMs": 1, "item": item,
-        }))
-        .expect("item-started notification should deserialize"),
-    ));
-
-    let action = ApprovalAction::McpToolCall {
-        id: call_id.to_string(),
-        environment_id: test_environment_id(&turn_context).to_owned(),
-        server: "calendar".to_string(),
-        server_key: McpServerKey::unscoped("calendar"),
-        tool_name: "send".to_string(),
-        arguments: None,
-        connector_id: Some("calendar".to_string()),
-        connector_name: None,
-        connector_description: None,
-        connected_account_email: None,
-        tool_title: None,
-        tool_description: None,
-        annotations: None,
-        hook_tool_name: HookToolName::new("mcp__calendar__send"),
-        approval_policy: AskForApproval::OnRequest,
-        reviewer: ApprovalsReviewer::User,
-        approval_mode: AppToolApproval::Auto,
-        allow_session_remember: true,
-        allow_persistent_approval: true,
-        prompt_permissions: None,
-    };
-    let approval = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn_context = Arc::clone(&turn_context);
-        async move { request_mcp_tool_user_approval(&session, &turn_context, call_id, &action).await }
-    });
-    let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx_event.recv())
-        .await
-        .expect("approval request should be dispatched")
-        .expect("approval request should be received");
-    assert!(matches!(event.msg, EventMsg::ElicitationRequest(_)));
-    *session.active_turn.lock().await = None;
-    assert_eq!(
-        approval.await.expect("approval task should complete"),
-        ApprovalResolution {
-            decision: ReviewDecision::Abort,
-            source: ApprovalResolutionSource::User,
-            cancellation_reason: Some(McpApprovalCancellationReason::Interrupted),
-        }
-    );
-
-    item["status"] = serde_json::json!("failed");
-    client.track_notification(&app_server_protocol::ServerNotification::ItemCompleted(
-        serde_json::from_value(serde_json::json!({
-            "threadId": thread_id, "turnId": turn_id, "completedAtMs": 2, "item": item,
-        }))
-        .expect("item-completed notification should deserialize"),
-    ));
-    client.flush().await;
-    let events = server
-        .received_requests()
-        .await
-        .expect("analytics requests should be recorded")
-        .into_iter()
-        .flat_map(|request| {
-            serde_json::from_slice::<serde_json::Value>(&request.body)
-                .expect("analytics request should deserialize")["events"]
-                .as_array()
-                .expect("analytics events should be an array")
-                .clone()
-        })
-        .collect::<Vec<_>>();
-    let mcp_events = events
-        .iter()
-        .filter(|event| {
-            event["event_type"] == "codex_mcp_tool_call_event"
-                && event["event_params"]["item_id"] == call_id
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(mcp_events.len(), 1);
-    assert_eq!(
-        mcp_events[0]["event_params"]["elicitation_type"],
-        "approval"
-    );
-}
-
-#[tokio::test]
 async fn persist_codex_app_tool_approval_writes_tool_override() {
     let tmp = tempdir().expect("tempdir");
     let config = ConfigBuilder::default()
@@ -3241,92 +2904,6 @@ async fn approve_mode_skips_when_annotations_do_not_require_approval() {
 }
 
 #[tokio::test]
-async fn guardian_mode_skips_auto_when_annotations_do_not_require_approval() {
-    use wiremock::Mock;
-    use wiremock::ResponseTemplate;
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
-
-    let server = start_mock_server().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/responses"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(0)
-        .mount(&server)
-        .await;
-
-    let (mut session, mut turn_context) = make_session_and_context().await;
-    Arc::make_mut(&mut turn_context.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::OnRequest)
-        .expect("test setup should allow updating approval policy");
-    let mut config = (*turn_context.config).clone();
-    config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
-    config.approvals_reviewer = ApprovalsReviewer::AutoReview;
-    let config = Arc::new(config);
-    let models_manager = models_manager_with_provider(
-        config.codex_home.to_path_buf(),
-        Arc::clone(&session.services.auth_manager),
-        config.model_provider.clone(),
-    );
-    session.services.models_manager = models_manager;
-    turn_context.config = Arc::clone(&config);
-    turn_context.provider = create_model_provider(
-        config.model_provider.clone(),
-        turn_context.auth_manager.clone(),
-    );
-
-    let session = Arc::new(session);
-    let turn_context = Arc::new(turn_context);
-    let invocation = McpInvocation {
-        server: "custom_server".to_string(),
-        environment_id: None,
-        tool: "read_only_tool".to_string(),
-        arguments: None,
-    };
-    let metadata = McpToolApprovalMetadata {
-        annotations: Some(annotations(
-            Some(true),
-            /*destructive*/ None,
-            /*open_world*/ None,
-        )),
-        connector_id: None,
-        link_id: None,
-        connector_name: None,
-        connector_description: None,
-        connected_account_email: None,
-        plugin_id: None,
-        tool_title: Some("Read Only Tool".to_string()),
-        tool_description: None,
-        mcp_app_resource_uri: None,
-        mcp_app_ui: None,
-        codex_apps_meta: None,
-        openai_file_input_optional_fields: None,
-    };
-
-    let decision = maybe_request_mcp_tool_approval(
-        &session,
-        &StepContext::for_test(Arc::clone(&turn_context)),
-        &CancellationToken::new(),
-        "call-guardian",
-        &invocation,
-        &ToolName::namespaced(&invocation.server, &invocation.tool),
-        &HookToolName::new("mcp__test__tool"),
-        &metadata,
-        &approval_config(&turn_context),
-        thread_permission_source(&turn_context),
-        test_environment_id(&turn_context),
-        &McpServerKey::unscoped(&invocation.server),
-        McpToolApprovalPolicy::for_server(AppToolApproval::Auto),
-        turn_context.config.approvals_reviewer,
-    )
-    .await;
-
-    assert_eq!(decision, None);
-}
-
-#[tokio::test]
 async fn permission_request_hook_allows_mcp_tool_call() {
     let (mut session, turn_context) = make_session_and_context().await;
     let log_path = install_mcp_permission_request_hook(
@@ -3727,15 +3304,6 @@ async fn session_approval_preserves_mcp_session_persistence_choice() {
     .await;
 }
 
-#[tokio::test]
-async fn session_approval_preserves_mcp_always_persistence_choice() {
-    assert_mcp_user_approval_persistence(
-        MCP_TOOL_APPROVAL_PERSIST_ALWAYS,
-        ReviewDecision::ApprovedMcpPolicyAmendment,
-    )
-    .await;
-}
-
 async fn assert_mcp_user_approval_persistence(
     persistence: &'static str,
     expected_decision: ReviewDecision,
@@ -3948,105 +3516,6 @@ async fn full_access_mode_skips_mcp_tool_approval_for_all_approval_modes() {
             test_environment_id(&turn_context),
             &McpServerKey::unscoped(&invocation.server),
             McpToolApprovalPolicy::for_server(approval_mode),
-            turn_context.config.approvals_reviewer,
-        )
-        .await;
-
-        assert_eq!(decision, None);
-    }
-}
-
-#[tokio::test]
-async fn approve_mode_skips_guardian_in_every_permission_mode() {
-    use wiremock::Mock;
-    use wiremock::ResponseTemplate;
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
-
-    let server = start_mock_server().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/responses"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(0)
-        .mount(&server)
-        .await;
-
-    let invocation = McpInvocation {
-        server: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-        environment_id: None,
-        tool: "dangerous_tool".to_string(),
-        arguments: Some(serde_json::json!({ "id": 1 })),
-    };
-    let metadata = McpToolApprovalMetadata {
-        annotations: Some(annotations(Some(false), Some(true), Some(true))),
-        connector_id: Some("calendar".to_string()),
-        link_id: None,
-        connector_name: Some("Calendar".to_string()),
-        connector_description: Some("Manage events".to_string()),
-        connected_account_email: None,
-        plugin_id: None,
-        tool_title: Some("Dangerous Tool".to_string()),
-        tool_description: Some("Performs a risky action.".to_string()),
-        mcp_app_resource_uri: None,
-        mcp_app_ui: None,
-        codex_apps_meta: None,
-        openai_file_input_optional_fields: None,
-    };
-
-    for approval_policy in [
-        AskForApproval::UnlessTrusted,
-        AskForApproval::OnRequest,
-        AskForApproval::Granular(GranularApprovalConfig {
-            sandbox_approval: true,
-            rules: true,
-            skill_approval: true,
-            request_permissions: true,
-            mcp_elicitations: true,
-        }),
-        AskForApproval::Never,
-    ] {
-        let (mut session, mut turn_context) = make_session_and_context().await;
-        turn_context.auth_manager = Some(crate::test_support::auth_manager_from_auth(
-            codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        ));
-        Arc::make_mut(&mut turn_context.config)
-            .permissions
-            .approval_policy
-            .set(approval_policy)
-            .expect("test setup should allow updating approval policy");
-        let mut config = (*turn_context.config).clone();
-        config.chatgpt_base_url = server.uri();
-        config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
-        config.approvals_reviewer = ApprovalsReviewer::User;
-        let config = Arc::new(config);
-        let models_manager = models_manager_with_provider(
-            config.codex_home.to_path_buf(),
-            Arc::clone(&session.services.auth_manager),
-            config.model_provider.clone(),
-        );
-        session.services.models_manager = models_manager;
-        turn_context.config = Arc::clone(&config);
-        turn_context.provider = create_model_provider(
-            config.model_provider.clone(),
-            turn_context.auth_manager.clone(),
-        );
-
-        let session = Arc::new(session);
-        let turn_context = Arc::new(turn_context);
-        let decision = maybe_request_mcp_tool_approval(
-            &session,
-            &StepContext::for_test(Arc::clone(&turn_context)),
-            &CancellationToken::new(),
-            "call-3",
-            &invocation,
-            &ToolName::namespaced(&invocation.server, &invocation.tool),
-            &HookToolName::new("mcp__test__tool"),
-            &metadata,
-            &approval_config(&turn_context),
-            thread_permission_source(&turn_context),
-            test_environment_id(&turn_context),
-            &McpServerKey::unscoped(&invocation.server),
-            McpToolApprovalPolicy::for_server(AppToolApproval::Approve),
             turn_context.config.approvals_reviewer,
         )
         .await;

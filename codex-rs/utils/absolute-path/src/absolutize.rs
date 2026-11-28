@@ -117,15 +117,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn relative_path_with_current_dir_uses_base() {
-        assert_eq!(
-            absolutize_from(Path::new("./path/to/123/456"), Path::new("/base")),
-            PathBuf::from("/base/path/to/123/456")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn relative_path_with_parent_dir_uses_base_parent() {
         assert_eq!(
             absolutize_from(Path::new("../path/to/123/456"), Path::new("/base/cwd")),

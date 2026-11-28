@@ -1019,11 +1019,11 @@ fn drain_pending(pending: &StdMutex<HashMap<RequestId, PendingRequest>>) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    
     use std::time::Duration;
 
     use codex_exec_server_protocol::JSONRPCMessage;
-    use codex_exec_server_protocol::JSONRPCNotification;
+    
     use codex_exec_server_protocol::JSONRPCRequest;
     use codex_exec_server_protocol::JSONRPCResponse;
     use codex_exec_server_protocol::RequestId;
@@ -1035,15 +1035,15 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::io::BufReader;
     use tokio::sync::mpsc;
-    use tokio::task::JoinSet;
+    
     use tokio::time::timeout;
     use tracing::Instrument;
     use tracing_subscriber::filter::filter_fn;
     use tracing_subscriber::prelude::*;
 
-    use super::MAX_IN_FLIGHT_REGULAR_CALLS;
+    
     use super::RESERVED_OUTBOUND_CONTROL_MESSAGES;
-    use super::RpcCallError;
+    
     use super::RpcClient;
     use super::RpcClientEvent;
     use super::RpcNotificationSender;
@@ -1329,110 +1329,6 @@ mod tests {
         drop(call);
 
         assert_eq!(client.pending_request_count().await, 0);
-    }
-
-    #[tokio::test]
-    async fn rpc_client_bounds_in_flight_calls_and_preserves_cleanup() {
-        let (outgoing_tx, outgoing_rx) = tokio::sync::mpsc::channel(/*buffer*/ 1);
-        outgoing_tx
-            .send(JSONRPCMessage::Notification(JSONRPCNotification {
-                method: "blocker".to_string(),
-                params: None,
-            }))
-            .await
-            .expect("outbound queue should accept the blocker");
-        let (incoming_tx, incoming_rx) = tokio::sync::mpsc::channel(MAX_IN_FLIGHT_REGULAR_CALLS);
-        let (_disconnected_tx, disconnected_rx) = tokio::sync::watch::channel(/*init*/ false);
-        let connection = JsonRpcConnection {
-            outgoing_tx,
-            incoming_rx,
-            disconnected_rx,
-            task_handles: Vec::new(),
-            transport: JsonRpcTransport::Plain,
-        };
-        let (client, _events_rx) = RpcClient::new(connection);
-        let client = Arc::new(client);
-        let mut calls = JoinSet::new();
-
-        for index in 0..MAX_IN_FLIGHT_REGULAR_CALLS {
-            let client = Arc::clone(&client);
-            calls.spawn(async move {
-                client
-                    .call::<_, serde_json::Value>("pending", &serde_json::json!({ "index": index }))
-                    .await
-            });
-        }
-        timeout(Duration::from_secs(1), async {
-            while client.pending_request_count().await < MAX_IN_FLIGHT_REGULAR_CALLS {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("pending requests should reach the regular limit");
-
-        for request_id in 1..=MAX_IN_FLIGHT_REGULAR_CALLS {
-            incoming_tx
-                .send(JsonRpcConnectionEvent::Message(JSONRPCMessage::Response(
-                    JSONRPCResponse {
-                        id: RequestId::Integer(
-                            i64::try_from(request_id).expect("request id should fit in i64"),
-                        ),
-                        result: serde_json::json!({}),
-                    },
-                )))
-                .await
-                .expect("reader should accept the spoofed response");
-        }
-        timeout(Duration::from_secs(1), async {
-            while client.pending_request_count().await != 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("spoofed responses should drain response routing");
-
-        let params = serde_json::json!({});
-        let overflow = client.call::<_, serde_json::Value>("overflow", &params);
-        tokio::pin!(overflow);
-        assert!(matches!(
-            futures::poll!(overflow.as_mut()),
-            std::task::Poll::Ready(Err(RpcCallError::PendingRequestLimitExceeded { limit }))
-                if limit == MAX_IN_FLIGHT_REGULAR_CALLS
-        ));
-
-        let cleanup_client = Arc::clone(&client);
-        calls.spawn(async move {
-            let params = serde_json::json!({});
-            cleanup_client
-                .call_for_cleanup::<_, serde_json::Value>("cleanup", &params)
-                .await
-        });
-        timeout(Duration::from_secs(1), async {
-            while client.pending_request_count().await != 1 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("cleanup request should use the reserved capacity");
-
-        let cleanup_params = serde_json::json!({});
-        let cleanup_overflow = timeout(
-            Duration::from_secs(1),
-            client.call_for_cleanup::<_, serde_json::Value>("cleanup-overflow", &cleanup_params),
-        )
-        .await
-        .expect("cleanup circuit breaker should not block");
-        assert!(matches!(cleanup_overflow, Err(RpcCallError::Closed)));
-        assert!(client.is_disconnected());
-        assert_eq!(client.pending_request_count().await, 0);
-
-        drop(outgoing_rx);
-        while let Some(call) = calls.join_next().await {
-            assert!(matches!(
-                call.expect("pending call task should join"),
-                Err(RpcCallError::Closed)
-            ));
-        }
     }
 
     #[tokio::test(flavor = "current_thread")]

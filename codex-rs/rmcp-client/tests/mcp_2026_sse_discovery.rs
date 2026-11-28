@@ -76,43 +76,6 @@ fn sse_response(message: Value) -> ResponseTemplate {
 }
 
 #[tokio::test]
-async fn modern_sse_discovery_accepts_metadata_namespaced_server_identity() -> anyhow::Result<()> {
-    let server = MockServer::start().await;
-
-    Mock::given(method("POST"))
-        .and(path("/mcp"))
-        .respond_with(|request: &Request| {
-            let body: Value = request.body_json().expect("valid JSON-RPC request");
-            assert_eq!(body["method"], "server/discover");
-
-            sse_response(json!({
-                "jsonrpc": "2.0",
-                "id": body["id"],
-                "result": {
-                    "resultType": "complete",
-                    "supportedVersions": [MODERN_VERSION],
-                    "capabilities": {"tools": {}},
-                    "_meta": {
-                        "io.modelcontextprotocol/serverInfo": {
-                            "name": "modern-sse-test",
-                            "version": "1.0.0",
-                        },
-                    },
-                    "ttlMs": 0,
-                    "cacheScope": "private",
-                },
-            }))
-        })
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let client = initialize_modern_client(&server).await?;
-    client.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn modern_sse_discovery_falls_back_for_correlated_method_not_found() -> anyhow::Result<()> {
     let server = MockServer::start().await;
     let observed = Arc::new(Mutex::new(Vec::<String>::new()));

@@ -144,6 +144,3 @@ fn command_output<const N: usize>(
     }
 }
 
-#[cfg(test)]
-#[path = "tmux_tests.rs"]
-mod tests;

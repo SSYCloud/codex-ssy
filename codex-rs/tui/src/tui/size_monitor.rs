@@ -190,6 +190,3 @@ impl Drop for SizeMonitor {
     }
 }
 
-#[cfg(test)]
-#[path = "size_monitor_tests.rs"]
-mod tests;

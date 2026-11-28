@@ -63,7 +63,6 @@ members = [
     "exec-server-protocol",
     "exec-server",
     "exec-server-cli",
-    "exec-server/tests/support",
     "execpolicy",
     "execpolicy-rules",
     "ext/agent",
@@ -246,7 +245,6 @@ codex-file-system = { path = "file-system" }
 codex-exec-server-protocol = { path = "exec-server-protocol" }
 codex-exec-server = { path = "exec-server" }
 codex-exec-server-cli = { path = "exec-server-cli" }
-codex-exec-server-test-support = { path = "exec-server/tests/support" }
 codex-execpolicy = { path = "execpolicy" }
 codex-execpolicy-rules = { path = "execpolicy-rules" }
 codex-extension-api = { path = "ext/extension-api" }

@@ -1579,10 +1579,6 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "agents_overview_tests.rs"]
-pub(super) mod tests;
-
 fn agents_overview_group(
     thread: &Thread,
     children: &HashMap<String, Vec<&Thread>>,

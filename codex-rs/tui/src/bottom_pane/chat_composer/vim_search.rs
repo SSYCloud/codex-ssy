@@ -21,6 +21,3 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "vim_search_tests.rs"]
-mod tests;

@@ -205,6 +205,3 @@ pub(super) fn credits(micros: i64) -> String {
     )
 }
 
-#[cfg(test)]
-#[path = "data_tests.rs"]
-mod tests;

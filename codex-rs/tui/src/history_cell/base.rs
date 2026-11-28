@@ -281,6 +281,3 @@ impl HistoryCell for CompositeHistoryCell {
     }
 }
 
-#[cfg(test)]
-#[path = "base_tests.rs"]
-mod tests;

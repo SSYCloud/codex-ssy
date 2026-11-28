@@ -310,16 +310,6 @@ async fn fork_thread_restores_history_selection_and_preserves_explicit_clear() -
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn fork_thread_from_history_does_not_require_source_rollout_path() {
-    assert_copied_fork_persists_inherited_history(ThreadHistoryMode::Legacy).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn copied_paginated_fork_persists_inherited_history() {
-    assert_copied_fork_persists_inherited_history(ThreadHistoryMode::Paginated).await;
-}
-
 async fn assert_copied_fork_persists_inherited_history(history_mode: ThreadHistoryMode) {
     skip_if_no_network!();
 

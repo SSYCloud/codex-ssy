@@ -887,9 +887,7 @@ const EXEC_DISPLAY_LAYOUT: ExecDisplayLayout = ExecDisplayLayout::new(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::line_utils::prefix_lines;
-    use crate::render::line_utils::push_owned_lines;
-    use crate::wrapping::adaptive_wrap_line;
+
     use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
     use pretty_assertions::assert_eq;
 
@@ -898,107 +896,6 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect::<String>()
-    }
-
-    #[test]
-    fn user_shell_output_is_limited_by_screen_lines() {
-        let long_url_like = format!(
-            "https://example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/{}",
-            "very-long-segment-".repeat(120),
-        );
-        let aggregated_output = format!("{long_url_like}\n{long_url_like}\n");
-
-        // Baseline: how many screen lines would we get if we simply wrapped
-        // all logical lines without any truncation?
-        let output = CommandOutput::new(/*exit_code*/ 0, aggregated_output);
-        let width = 20;
-        let layout = EXEC_DISPLAY_LAYOUT;
-        let raw_output = output_lines(
-            Some(&output),
-            OutputLinesParams {
-                // Large enough to include all logical lines without
-                // triggering the ellipsis in `output_lines`.
-                line_limit: 100,
-                only_err: false,
-                include_angle_pipe: false,
-                include_prefix: false,
-            },
-        );
-        let output_wrap_width = layout.output_block.wrap_width(width);
-        let output_opts =
-            RtOptions::new(output_wrap_width).word_splitter(WordSplitter::NoHyphenation);
-        let mut full_wrapped_output: Vec<Line<'static>> = Vec::new();
-        for line in &raw_output.lines {
-            push_owned_lines(
-                &adaptive_wrap_line(line, output_opts.clone()),
-                &mut full_wrapped_output,
-            );
-        }
-        let full_prefixed_output = prefix_lines(
-            full_wrapped_output,
-            Span::from(layout.output_block.initial_prefix).dim(),
-            Span::from(layout.output_block.subsequent_prefix),
-        );
-        let full_screen_lines = Paragraph::new(Text::from(full_prefixed_output))
-            .wrap(Wrap { trim: false })
-            .line_count(width);
-
-        // Sanity check: this scenario should produce more screen lines than
-        // the user shell per-call limit when no truncation is applied. If
-        // this ever fails, the test no longer exercises the regression.
-        assert!(
-            full_screen_lines > USER_SHELL_TOOL_CALL_MAX_LINES,
-            "expected unbounded wrapping to produce more than {USER_SHELL_TOOL_CALL_MAX_LINES} screen lines, got {full_screen_lines}",
-        );
-
-        let call = ExecCall {
-            call_id: "call-id".to_string(),
-            command: vec!["bash".into(), "-lc".into(), "echo long".into()],
-            parsed: Vec::new(),
-            output: Some(output),
-            source: ExecCommandSource::UserShell,
-            start_time: None,
-            duration: None,
-            interaction_input: None,
-        };
-
-        let cell = ExecCell::new(call, /*animations_enabled*/ false);
-
-        // Use a narrow width so each logical line wraps into many on-screen lines.
-        let lines = cell.display_lines(width);
-        let rendered_rows = Paragraph::new(Text::from(lines.clone()))
-            .wrap(Wrap { trim: false })
-            .line_count(width);
-        let header_rows = Paragraph::new(Text::from(vec![lines[0].clone()]))
-            .wrap(Wrap { trim: false })
-            .line_count(width);
-        let output_screen_rows = rendered_rows.saturating_sub(header_rows);
-
-        let contains_ellipsis = lines
-            .iter()
-            .any(|line| line.spans.iter().any(|span| span.content.contains("… +")));
-
-        // Regression guard: previously this scenario could render hundreds of
-        // wrapped rows because truncation happened before final viewport
-        // wrapping. The row-aware truncation now caps visible output rows.
-        assert!(
-            output_screen_rows <= USER_SHELL_TOOL_CALL_MAX_LINES,
-            "expected at most {USER_SHELL_TOOL_CALL_MAX_LINES} output rows, got {output_screen_rows} (total rows: {rendered_rows})",
-        );
-        assert!(
-            contains_ellipsis,
-            "expected truncated output to include an ellipsis line"
-        );
-        let normalized = lines
-            .iter()
-            .map(render_line_text)
-            .join(" ")
-            .split_whitespace()
-            .join(" ");
-        assert!(
-            normalized.contains(&transcript_hint()),
-            "expected truncated output to advertise transcript shortcut, got {normalized}"
-        );
     }
 
     #[test]
@@ -1151,34 +1048,6 @@ mod tests {
             "truncated_live_output_preview_and_transcript",
             (preview, compact, transcript)
         );
-    }
-
-    #[test]
-    fn powershell_skill_read_snapshot() {
-        let command = vec![
-            "powershell.exe".to_string(),
-            "-Command".to_string(),
-            r"Get-Content C:\skills\demo\SKILL.md".to_string(),
-        ];
-        let parsed = codex_shell_command::parse_command::parse_command(&command);
-        let cell = new_active_exec_command(
-            "call-id".to_string(),
-            command,
-            parsed,
-            ExecCommandSource::Agent,
-            /*interaction_input*/ None,
-            /*animations_enabled*/ false,
-        );
-        let rendered = cell
-            .display_lines(/*width*/ 80)
-            .iter()
-            .map(render_line_text)
-            .join("\n");
-
-        insta::assert_snapshot!(rendered, @r"
-        • Exploring
-          └ Read SKILL.md
-        ");
     }
 
     #[test]

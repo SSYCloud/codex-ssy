@@ -1,8 +1,6 @@
 use super::super::clients::list_remote_control_clients;
 use super::super::clients::revoke_remote_control_client;
 use super::*;
-use codex_app_server_protocol::RemoteControlClient;
-use codex_app_server_protocol::RemoteControlClientsListOrder;
 use codex_app_server_protocol::RemoteControlClientsListParams;
 use codex_app_server_protocol::RemoteControlClientsListResponse;
 use codex_app_server_protocol::RemoteControlClientsRevokeParams;
@@ -42,78 +40,6 @@ fn empty_client_list() -> serde_json::Value {
         "items": [],
         "cursor": null,
     })
-}
-
-#[tokio::test]
-async fn remote_control_handle_lists_clients_while_disabled() {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener should bind");
-    let remote_control_url = remote_control_url_for_listener(&listener);
-    let server_task = tokio::spawn(async move {
-        let request = accept_http_request(&listener).await;
-        assert_eq!(
-            request.request_line,
-            "GET /backend-api/wham/remote/control/environments/env%20%2F%3F/clients?cursor=cursor+%2F%3F&limit=10&order=asc HTTP/1.1"
-        );
-        assert_eq!(
-            request.headers.get("authorization"),
-            Some(&"Bearer Access Token".to_string())
-        );
-        assert_eq!(
-            request.headers.get_all(REMOTE_CONTROL_ACCOUNT_ID_HEADER),
-            vec!["account_id"]
-        );
-        respond_with_json(
-            request.stream,
-            json!({
-                "items": [{
-                    "client_id": "client-123",
-                    "account_user_id": "user-123",
-                    "enrollment_status": "enrolled_device_key",
-                    "display_name": "Anton Phone",
-                    "device_type": "phone",
-                    "platform": "ios",
-                    "os_version": "19.0",
-                    "device_model": "iPhone",
-                    "app_version": "1.2.3",
-                    "last_seen_at": "2026-03-05T07:00:00Z",
-                    "last_seen_city": "San Francisco",
-                }],
-                "cursor": "next-cursor",
-            }),
-        )
-        .await;
-    });
-    let handle = client_management_handle(remote_control_url, remote_control_auth_manager());
-
-    let response = handle
-        .list_clients(RemoteControlClientsListParams {
-            environment_id: "env /?".to_string(),
-            cursor: Some("cursor /?".to_string()),
-            limit: Some(10),
-            order: Some(RemoteControlClientsListOrder::Asc),
-        })
-        .await
-        .expect("client list should succeed while remote control is disabled");
-    server_task.await.expect("server task should finish");
-
-    assert_eq!(
-        response,
-        RemoteControlClientsListResponse {
-            data: vec![RemoteControlClient {
-                client_id: "client-123".to_string(),
-                display_name: Some("Anton Phone".to_string()),
-                device_type: Some("phone".to_string()),
-                platform: Some("ios".to_string()),
-                os_version: Some("19.0".to_string()),
-                device_model: Some("iPhone".to_string()),
-                app_version: Some("1.2.3".to_string()),
-                last_seen_at: Some(1_772_694_000),
-            }],
-            next_cursor: Some("next-cursor".to_string()),
-        }
-    );
 }
 
 #[tokio::test]

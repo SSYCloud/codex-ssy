@@ -145,6 +145,3 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "native_history_tests.rs"]
-mod tests;

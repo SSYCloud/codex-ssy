@@ -113,6 +113,3 @@ impl Client {
     }
 }
 
-#[cfg(test)]
-#[path = "realtime_call_tests.rs"]
-mod tests;

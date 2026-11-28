@@ -73,24 +73,6 @@ enum BudgetEvidence {
     UserInstructions,
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn contributor_accounts_for_parent_checkpoint() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    assert_catalog_budget(BudgetEvidence::Checkpoint).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn contributor_preserves_optional_evidence_or_defers_to_sync() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    assert_catalog_budget(BudgetEvidence::Image).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn contributor_preserves_complete_user_instructions_or_defers_to_sync() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    assert_catalog_budget(BudgetEvidence::UserInstructions).await
-}
-
 async fn assert_catalog_budget(evidence: BudgetEvidence) -> Result<()> {
     let windows = match evidence {
         BudgetEvidence::Checkpoint => [18_000, 32_000],

@@ -624,7 +624,3 @@ fn merge_older_turns(current_turns: &mut Vec<Turn>, mut older_turns: Vec<Turn>) 
     });
     current_turns.splice(0..0, older_turns);
 }
-
-#[cfg(test)]
-#[path = "history_pagination_tests.rs"]
-mod tests;

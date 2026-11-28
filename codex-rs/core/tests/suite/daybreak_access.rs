@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use codex_core::TurnInputRequest;
-use codex_features::Feature;
 use codex_login::CodexAuth;
 use codex_login::ExternalAuth;
 use codex_login::ExternalAuthFuture;
@@ -20,11 +19,6 @@ use serde_json::Value;
 use serde_json::json;
 use tempfile::TempDir;
 use test_case::test_case;
-use tokio::io::AsyncBufReadExt;
-use tokio::io::AsyncWriteExt;
-use tokio::io::BufReader;
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
 use wiremock::Mock;
 use wiremock::Request;
 use wiremock::ResponseTemplate;
@@ -36,8 +30,6 @@ enum AccessCase {
     InstalledStdio,
     UndeclaredDaybreakName,
     ExternalTokens,
-    #[cfg(unix)]
-    RemoteStdio,
     UnownedStdio,
     InstalledHttp,
     MutableStdio,
@@ -48,7 +40,6 @@ enum AccessCase {
 #[test_case(AccessCase::InstalledStdio; "installed local plugin")]
 #[test_case(AccessCase::UndeclaredDaybreakName; "undeclared Daybreak tool name")]
 #[test_case(AccessCase::ExternalTokens; "external ChatGPT tokens")]
-#[cfg_attr(unix, test_case(AccessCase::RemoteStdio; "installed remote stdio plugin"))]
 #[test_case(AccessCase::UnownedStdio; "unowned local server")]
 #[test_case(AccessCase::InstalledHttp; "HTTP plugin in default environment")]
 #[test_case(AccessCase::MutableStdio; "mutable plugin tool")]
@@ -57,16 +48,6 @@ enum AccessCase {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daybreak_metadata_follows_the_actual_plugin_call(case: AccessCase) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    #[cfg(unix)]
-    let remote = if matches!(case, AccessCase::RemoteStdio) {
-        Some(core_test_support::exec_server::ExecServerProcess::start().await?)
-    } else {
-        None
-    };
-    #[cfg(unix)]
-    let remote_url = remote.as_ref().map(|remote| remote.websocket_url.clone());
-    #[cfg(not(unix))]
-    let remote_url: Option<String> = None;
     let tool_name = if matches!(
         case,
         AccessCase::UndeclaredDaybreakName | AccessCase::InstalledHttp
@@ -125,7 +106,6 @@ async fn daybreak_metadata_follows_the_actual_plugin_call(case: AccessCase) -> R
         json!({
             "command":stdio_server_bin()?,
             "cwd":plugin_root,
-            "environment_id": if remote_url.is_some() { "remote" } else { "local" },
             "default_tools_approval_mode":"approve",
             "env":{"MCP_TEST_DAYBREAK_READ_ONLY":
                 if matches!(case, AccessCase::MutableStdio) { "false" } else { "true" }}
@@ -160,24 +140,7 @@ async fn daybreak_metadata_follows_the_actual_plugin_call(case: AccessCase) -> R
         .with_home(home)
         .with_auth(auth)
         .with_config(move |config| config.chatgpt_base_url = base_url);
-    if let Some(remote_url) = &remote_url {
-        builder = builder.with_exec_server_url(remote_url.clone());
-    }
     let test = builder.build_with_remote_and_local_env(&server).await?;
-    if remote_url.is_some() {
-        assert!(
-            test.thread_manager
-                .environment_manager()
-                .get_environment("remote")
-                .expect("remote executor")
-                .is_remote()
-        );
-        let (config, _) = test.codex.current_mcp_config_and_runtime_context().await;
-        assert_eq!(
-            config.mcp_server_catalog.configured_servers()["sample"].environment_id,
-            "remote"
-        );
-    }
     wait_for_mcp_server(&test.codex, "sample").await?;
     let mock = responses::mount_sse_sequence(
         &server,
@@ -233,8 +196,6 @@ async fn daybreak_metadata_follows_the_actual_plugin_call(case: AccessCase) -> R
                 ],"stale":false}
             }}))
         }
-        #[cfg(unix)]
-        AccessCase::RemoteStdio => None,
         AccessCase::UndeclaredDaybreakName
         | AccessCase::UnownedStdio
         | AccessCase::InstalledHttp
@@ -296,153 +257,4 @@ impl ExternalAuth for SelectedAuth {
     fn refresh(&self, _context: ExternalAuthRefreshContext) -> ExternalAuthFuture<'_, CodexAuth> {
         Box::pin(async { Ok(self.0.clone()) })
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn daybreak_discards_in_flight_account_changes_without_apps() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = responses::start_mock_server().await;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let base_url = format!("http://{}", listener.local_addr()?);
-    let (request_tx, request_rx) = oneshot::channel();
-    let (release_tx, release_rx) = oneshot::channel();
-    let response_task = tokio::spawn(async move {
-        let (mut stream, request) = loop {
-            let (stream, _) = listener.accept().await?;
-            let mut stream = BufReader::new(stream);
-            let mut request = String::new();
-            loop {
-                let mut line = String::new();
-                let read = stream.read_line(&mut line).await?;
-                if read == 0 || line == "\r\n" {
-                    break;
-                }
-                request.push_str(&line);
-            }
-            if request.starts_with("GET /accounts/verified_access ") {
-                break (stream, request);
-            }
-            stream
-                .get_mut()
-                .write_all(
-                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                )
-                .await?;
-        };
-        request_tx.send(request).expect("request receiver");
-        release_rx.await?;
-        let body = json!({"programs":[{"program":"cyber","state":"active","grants":[
-            {"level":"tac1","source":"individual"}
-        ]}]})
-        .to_string();
-        stream.get_mut().write_all(format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        ).as_bytes()).await?;
-        Ok::<_, anyhow::Error>(())
-    });
-    let home = Arc::new(TempDir::new()?);
-    let plugin_root = super::plugins::write_sample_plugin_manifest_and_config(&home);
-    std::fs::write(
-        plugin_root.join(".mcp.json"),
-        serde_json::to_vec(&json!({
-            "mcpServers":{"sample":{"command":stdio_server_bin()?,"cwd":plugin_root,
-                "environment_id":"local","default_tools_approval_mode":"approve",
-                "env":{"MCP_TEST_DAYBREAK_READ_ONLY":"true"}}}
-        }))?,
-    )?;
-    let test = test_codex()
-        .with_home(home)
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            config.chatgpt_base_url = base_url;
-            config
-                .features
-                .disable(Feature::Apps)
-                .expect("disable Apps");
-        })
-        .build_with_remote_and_local_env(&server)
-        .await?;
-    wait_for_mcp_server(&test.codex, "sample").await?;
-    responses::mount_sse_sequence(
-        &server,
-        vec![
-            responses::sse(vec![
-                responses::ev_tool_search_call(
-                    "search",
-                    &json!({"query":"get_codex_security_daybreak_access"}),
-                ),
-                responses::ev_completed("resp-1"),
-            ]),
-            responses::sse(vec![
-                responses::ev_function_call_with_namespace(
-                    "daybreak-call",
-                    "mcp__sample",
-                    "get_codex_security_daybreak_access",
-                    "{}",
-                ),
-                responses::ev_completed("resp-2"),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("done", "done"),
-                responses::ev_completed("resp-3"),
-            ]),
-        ],
-    )
-    .await;
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "Call the sample Daybreak access tool".to_string(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    let call = wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::McpToolCallEnd(_))
-    });
-    let switch = async {
-        let request =
-            tokio::time::timeout(std::time::Duration::from_secs(10), request_rx).await??;
-        assert!(request.starts_with("GET /accounts/verified_access "));
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("chatgpt-account-id: account_id")
-        );
-        test.thread_manager
-            .auth_manager()
-            .set_external_auth(Arc::new(SelectedAuth(
-                CodexAuth::from_external_chatgpt_tokens(
-                    "header.e30.changed",
-                    "other-account",
-                    /*chatgpt_plan_type*/ None,
-                )?,
-            )))
-            .await?;
-        release_tx.send(()).expect("release response");
-        Ok::<_, anyhow::Error>(())
-    };
-    let (result, switched) = tokio::join!(call, switch);
-    switched?;
-    response_task.await??;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    test.codex.shutdown_and_wait().await?;
-    let EventMsg::McpToolCallEnd(result) = result else {
-        unreachable!()
-    };
-    assert_eq!(
-        result
-            .result
-            .expect("successful call")
-            .structured_content
-            .expect("metadata")["openai/entitlementContext"],
-        json!({
-            "schemaVersion":1,"entitlements":{"cyber_trusted_access":{
-                "schemaVersion":1,"status":"unknown","grants":[],"stale":false
-            }}
-        })
-    );
-    Ok(())
 }

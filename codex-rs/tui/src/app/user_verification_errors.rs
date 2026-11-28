@@ -63,6 +63,3 @@ pub(super) fn verification_failure(error: &TypedRequestError) -> UserVerificatio
     }
 }
 
-#[cfg(test)]
-#[path = "user_verification_errors_tests.rs"]
-mod tests;

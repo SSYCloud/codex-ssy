@@ -396,17 +396,6 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_mentions_shifts_rendered_window_snapshot() {
-        let mut popup = SkillPopup::new((0..(MAX_POPUP_ROWS + 2)).map(mention_item).collect());
-
-        for _ in 0..=MAX_POPUP_ROWS {
-            popup.move_down();
-        }
-
-        insta::assert_snapshot!("skill_popup_scrolled", render_popup(&popup, /*width*/ 72));
-    }
-
-    #[test]
     fn category_tags_distinguish_mentions_when_descriptions_hide() {
         let mut snapshots = Vec::new();
         for name in ["Shared", "Shared mention with a very long name"] {

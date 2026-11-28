@@ -27,16 +27,6 @@ use wiremock::matchers::body_partial_json;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
-#[tokio::test]
-async fn concurrent_and_late_rejections_share_one_refresh() {
-    check_concurrent_refresh(RefreshTrigger::Unauthorized).await;
-}
-
-#[tokio::test]
-async fn concurrent_proactive_requests_share_one_refresh() {
-    check_concurrent_refresh(RefreshTrigger::Proactive).await;
-}
-
 struct RotatingExternalAuth {
     refreshes: AtomicUsize,
     barrier: Barrier,

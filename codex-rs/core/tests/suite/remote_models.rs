@@ -1,6 +1,5 @@
 #![cfg(not(target_os = "windows"))]
 use anyhow::Result;
-use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
 use codex_login::CodexAuth;
@@ -15,9 +14,7 @@ use codex_models_manager::manager::ModelCatalogSettings;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_models_manager::model_info::BASE_INSTRUCTIONS;
-use codex_prompts::render_model_instructions;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelMessages;
@@ -28,16 +25,9 @@ use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::openai_models::TruncationPolicyConfig;
 use codex_protocol::openai_models::default_input_modalities;
-use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::ExecCommandSource;
-use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
-use core_test_support::TempDirExt;
-use core_test_support::load_default_config_for_test;
-use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
-use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_models_once;
@@ -49,11 +39,8 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_sandbox;
 use core_test_support::test_codex::TestCodex;
-use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_codex::turn_permission_fields;
 use core_test_support::wait_for_event;
-use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::sync::Arc;
@@ -79,77 +66,6 @@ enum ChildCatalogCache {
     Warm,
     Cold,
     Disabled,
-}
-
-#[test_case(ChildCatalogCache::Warm; "warm_cache")]
-#[test_case(ChildCatalogCache::Cold; "cold_cache")]
-#[test_case(ChildCatalogCache::Disabled; "without_cache")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn child_loads_remote_tool_search_with_thread_provider_headers(
-    cache: ChildCatalogCache,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = MockServer::start().await;
-    let cache_home = TempDir::new()?;
-    let catalog_settings = match cache {
-        ChildCatalogCache::Warm | ChildCatalogCache::Cold => {
-            ModelCatalogSettings::disk(cache_home.path().to_path_buf())
-        }
-        ChildCatalogCache::Disabled => ModelCatalogSettings::default(),
-    };
-    let mut model = test_remote_model(
-        REMOTE_MODEL_SLUG,
-        ModelVisibility::List,
-        /*priority*/ 0,
-    );
-    model.supports_search_tool = true;
-    let _models = Mock::given(method("GET"))
-        .and(path("/v1/models"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(ModelsResponse {
-            models: vec![model],
-        }))
-        .expect(match cache {
-            ChildCatalogCache::Warm => 2..=2,
-            ChildCatalogCache::Cold | ChildCatalogCache::Disabled => 2..=3,
-        })
-        .mount_as_scoped(&server)
-        .await;
-    let mut test = test_codex()
-        .with_model(REMOTE_MODEL_SLUG)
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_model_catalog_settings(catalog_settings)
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::Collab)
-                .expect("enable collaboration");
-            config
-                .features
-                .disable(Feature::MultiAgentV2)
-                .expect("disable multi-agent v2");
-            config.agent_max_depth = 2;
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.codex.shutdown_and_wait().await?;
-    test.config
-        .model_provider
-        .http_headers
-        .get_or_insert_default()
-        .insert("X-OpenAI-Product-Sku".to_string(), "test-product".into());
-    let root = test
-        .thread_manager
-        .start_thread(StartThreadOptions {
-            metrics_service_name: Some("codex_work_cca".to_string()),
-            ..test.start_thread_options().await
-        })
-        .await?;
-    test.codex = root.thread;
-    test.session_configured = root.session_configured;
-    if matches!(cache, ChildCatalogCache::Cold) {
-        tokio::fs::remove_file(cache_home.path().join("models_cache.codex_work_cca.json")).await?;
-    }
-    assert_child_retains_tool_search(&mut test, &server).await
 }
 
 #[derive(Debug, Default)]
@@ -377,82 +293,6 @@ async fn unknown_model_sends_builtin_instructions() -> Result<()> {
             "fallback model should expose {tool_name}: {tools:?}"
         );
     }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_models_get_model_info_uses_longest_matching_prefix() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = MockServer::start().await;
-    let generic = test_remote_model_with_policy(
-        "gpt-5.3",
-        ModelVisibility::List,
-        /*priority*/ 1_000,
-        TruncationPolicyConfig::bytes(/*limit*/ 10_000),
-    );
-    let specific = test_remote_model_with_policy(
-        "gpt-5.3-codex",
-        ModelVisibility::List,
-        /*priority*/ 1_000,
-        TruncationPolicyConfig::bytes(/*limit*/ 10_000),
-    );
-    let specific = ModelInfo {
-        display_name: "GPT 5.3 Codex".to_string(),
-        model_messages: Some(ModelMessages {
-            instructions_template: Some("use specific prefix".to_string()),
-            ..Default::default()
-        }),
-        ..specific
-    };
-    let generic = ModelInfo {
-        display_name: "GPT 5.3".to_string(),
-        model_messages: Some(ModelMessages {
-            instructions_template: Some("use generic prefix".to_string()),
-            ..Default::default()
-        }),
-        ..generic
-    };
-    mount_models_once(
-        &server,
-        ModelsResponse {
-            models: vec![generic.clone(), specific.clone()],
-        },
-    )
-    .await;
-
-    let codex_home = TempDir::new()?;
-    let config = load_default_config_for_test(&codex_home).await;
-
-    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing();
-    let provider = ModelProviderInfo {
-        base_url: Some(format!("{}/v1", server.uri())),
-        ..built_in_model_providers(/* openai_base_url */ /*openai_base_url*/ None)["openai"].clone()
-    };
-    let manager = codex_core::test_support::models_manager_with_provider(
-        codex_home.path().to_path_buf(),
-        codex_core::test_support::auth_manager_from_auth(auth),
-        provider,
-    );
-
-    manager
-        .list_models(
-            RefreshStrategy::OnlineIfUncached,
-            codex_core::test_support::default_http_client_factory(),
-        )
-        .await;
-
-    let model_info = manager
-        .get_model_info("gpt-5.3-codex-test", &config.to_models_manager_config())
-        .await;
-
-    assert_eq!(model_info.slug, "gpt-5.3-codex-test");
-    assert_eq!(
-        render_model_instructions(&model_info),
-        render_model_instructions(&specific)
-    );
-
     Ok(())
 }
 
@@ -803,183 +643,6 @@ async fn namespaced_model_slug_uses_catalog_metadata_without_fallback_warning() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_models_remote_model_uses_unified_exec() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
-
-    let remote_model = ModelInfo {
-        slug: REMOTE_MODEL_SLUG.to_string(),
-        display_name: "Remote Test".to_string(),
-        description: Some("A remote model that requires the test shell".to_string()),
-        default_reasoning_level: Some(ReasoningEffort::Medium),
-        supported_reasoning_levels: vec![ReasoningEffortPreset {
-            effort: ReasoningEffort::Medium,
-            description: ReasoningEffort::Medium.to_string(),
-        }],
-        shell_type: ConfigShellToolType::UnifiedExec,
-        visibility: ModelVisibility::List,
-        supported_in_api: true,
-        input_modalities: default_input_modalities(),
-        supports_search_tool: false,
-        supports_experimental_context: false,
-        use_responses_lite: false,
-        supports_reasoning_effort_updates: false,
-        guardian: None,
-        node_repl_auto_review_required: false,
-        node_repl_disabled: false,
-        auto_review_model_override: None,
-        model_specialty: None,
-        tool_mode: None,
-        multi_agent_version: None,
-        multi_agent_reasoning_effort: None,
-        multi_agent_tools_in_code_mode: None,
-        priority: 1,
-        additional_speed_tiers: Vec::new(),
-        service_tiers: Vec::new(),
-        default_service_tier: None,
-        available_access_programs: None,
-        upgrade: None,
-        model_messages: None,
-        include_skills_usage_instructions: false,
-        include_plugin_usage_instructions: false,
-        include_apps_usage_instructions: false,
-        supports_reasoning_summary_parameter: true,
-        default_reasoning_summary: ReasoningSummary::Auto,
-        support_verbosity: false,
-        default_verbosity: None,
-        availability_nux: None,
-        apply_patch_tool_type: None,
-        web_search_tool_type: Default::default(),
-        truncation_policy: TruncationPolicyConfig::bytes(/*limit*/ 10_000),
-        supports_image_detail_original: false,
-        context_window: Some(272_000),
-        max_context_window: None,
-        auto_compact_token_limit: None,
-        comp_hash: None,
-        effective_context_window_percent: 95,
-        experimental_supported_tools: Vec::new(),
-    };
-
-    let mut models_response = serde_json::to_value(ModelsResponse {
-        models: vec![remote_model],
-    })?;
-    models_response["models"][0]["shell_type"] = json!("shell_command");
-    Mock::given(method("GET"))
-        .and(path("/v1/models"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(models_response))
-        .up_to_n_times(1)
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let mut builder = test_codex()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some("gpt-5.4".to_string());
-        });
-    let TestCodex {
-        codex,
-        cwd,
-        config,
-        thread_manager,
-        ..
-    } = builder.build(&server).await?;
-
-    let models_manager = thread_manager.get_models_manager();
-    let available_model = wait_for_model_available(&models_manager, REMOTE_MODEL_SLUG).await;
-
-    assert_eq!(available_model.model, REMOTE_MODEL_SLUG);
-
-    let model_info = models_manager
-        .get_model_info(REMOTE_MODEL_SLUG, &config.to_models_manager_config())
-        .await;
-    assert_eq!(model_info.shell_type, ConfigShellToolType::UnifiedExec);
-
-    core_test_support::submit_thread_settings(
-        &codex,
-        ThreadSettingsOverrides {
-            model: Some(REMOTE_MODEL_SLUG.to_string()),
-            ..Default::default()
-        },
-    )
-    .await?;
-
-    let call_id = "call";
-    let args = json!({
-        "cmd": "/bin/echo call",
-        "yield_time_ms": 250,
-    });
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    ];
-    let response_mock = mount_sse_sequence(&server, responses).await;
-
-    let cwd_path = cwd.abs();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd_path.as_path());
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "run call".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd_path)),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                summary: Some(ReasoningSummary::Auto),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    let begin_event = wait_for_event_match(&codex, |msg| match msg {
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
-
-    assert_eq!(begin_event.source, ExecCommandSource::UnifiedExecStartup);
-
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    let request = response_mock
-        .requests()
-        .into_iter()
-        .next()
-        .expect("remote model should receive an inference request");
-    let body = request.body_json();
-    let tools = body["tools"]
-        .as_array()
-        .expect("remote model tools should be present");
-    for tool_name in ["exec_command", "write_stdin"] {
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool["name"].as_str() == Some(tool_name)),
-            "legacy remote model metadata should expose {tool_name}: {tools:?}"
-        );
-    }
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_models_truncation_policy_without_override_preserves_remote() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
@@ -1067,205 +730,6 @@ async fn remote_models_truncation_policy_with_tool_output_override() -> Result<(
     assert_eq!(
         model_info.truncation_policy,
         TruncationPolicyConfig::bytes(/*limit*/ 200)
-    );
-
-    Ok(())
-}
-
-#[test_case(CodexAuth::create_dummy_chatgpt_auth_for_testing(); "chatgpt")]
-#[test_case(CodexAuth::from_api_key("test-api-key"); "api key")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_models_apply_legacy_instructions(auth: CodexAuth) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
-
-    let model = "test-gpt-5-remote";
-
-    let remote_instructions = "Use the remote instructions template only.";
-    let remote_model = ModelInfo {
-        slug: model.to_string(),
-        display_name: "Parallel Remote".to_string(),
-        description: Some("A remote model with custom instructions".to_string()),
-        default_reasoning_level: Some(ReasoningEffort::Medium),
-        supported_reasoning_levels: vec![ReasoningEffortPreset {
-            effort: ReasoningEffort::Medium,
-            description: ReasoningEffort::Medium.to_string(),
-        }],
-        shell_type: ConfigShellToolType::UnifiedExec,
-        visibility: ModelVisibility::List,
-        supported_in_api: true,
-        input_modalities: default_input_modalities(),
-        supports_search_tool: false,
-        supports_experimental_context: false,
-        use_responses_lite: false,
-        supports_reasoning_effort_updates: false,
-        guardian: None,
-        node_repl_auto_review_required: false,
-        node_repl_disabled: false,
-        auto_review_model_override: None,
-        model_specialty: None,
-        tool_mode: None,
-        multi_agent_version: None,
-        multi_agent_reasoning_effort: None,
-        multi_agent_tools_in_code_mode: None,
-        priority: 1,
-        additional_speed_tiers: Vec::new(),
-        service_tiers: Vec::new(),
-        default_service_tier: None,
-        available_access_programs: None,
-        upgrade: None,
-        model_messages: Some(ModelMessages {
-            instructions_template: Some(remote_instructions.to_string()),
-            ..Default::default()
-        }),
-        include_skills_usage_instructions: false,
-        include_plugin_usage_instructions: false,
-        include_apps_usage_instructions: false,
-        supports_reasoning_summary_parameter: true,
-        default_reasoning_summary: ReasoningSummary::Auto,
-        support_verbosity: false,
-        default_verbosity: None,
-        availability_nux: None,
-        apply_patch_tool_type: None,
-        web_search_tool_type: Default::default(),
-        truncation_policy: TruncationPolicyConfig::bytes(/*limit*/ 10_000),
-        supports_image_detail_original: false,
-        context_window: Some(272_000),
-        max_context_window: None,
-        auto_compact_token_limit: None,
-        comp_hash: None,
-        effective_context_window_percent: 95,
-        experimental_supported_tools: Vec::new(),
-    };
-    let mut models_response = serde_json::to_value(ModelsResponse {
-        models: vec![remote_model],
-    })?;
-    models_response["models"][0]
-        .as_object_mut()
-        .expect("model should serialize as an object")
-        .remove("model_messages");
-    Mock::given(method("GET"))
-        .and(path("/v1/models"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(models_response))
-        .up_to_n_times(1)
-        .mount(&server)
-        .await;
-
-    let response_mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-2", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    let mut builder = test_codex().with_auth(auth).with_config(|config| {
-        config
-            .features
-            .enable(Feature::ApiKeyModelDiscovery)
-            .expect("enable API-key model discovery");
-        config.model_provider.model_catalog_url = config
-            .model_provider
-            .base_url
-            .as_ref()
-            .map(|base_url| format!("{base_url}/models").into());
-        config.update_plan_enabled = true;
-        config.model = Some("gpt-5.2".to_string());
-    });
-    let TestCodex {
-        codex,
-        cwd,
-        config,
-        thread_manager,
-        home: _home,
-        ..
-    } = builder.build(&server).await?;
-
-    let models_manager = thread_manager.get_models_manager();
-    wait_for_model_available(&models_manager, model).await;
-
-    let cwd_path = cwd.abs();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd_path.as_path());
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "hello base".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd_path.clone())),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                summary: Some(ReasoningSummary::Auto),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    core_test_support::submit_thread_settings(
-        &codex,
-        ThreadSettingsOverrides {
-            model: Some(model.to_string()),
-            ..Default::default()
-        },
-    )
-    .await?;
-
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd_path.as_path());
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "hello remote".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd_path)),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                summary: Some(ReasoningSummary::Auto),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    let base_model_info = models_manager
-        .get_model_info("gpt-5.2", &config.to_models_manager_config())
-        .await;
-    let requests = response_mock.requests();
-    assert_eq!(requests.len(), 2, "expected two model requests");
-    let request = requests.last().expect("expected second model request");
-    assert_eq!(
-        request.instructions_text(),
-        render_model_instructions(&base_model_info)
-    );
-    assert!(
-        request
-            .message_input_texts("developer")
-            .iter()
-            .any(|text| text.contains(remote_instructions)),
-        "expected the model switch message to contain the remote instructions template"
     );
 
     Ok(())

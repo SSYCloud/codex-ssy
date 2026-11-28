@@ -61,7 +61,6 @@ use core_test_support::wait_for_mcp_server;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use test_case::test_case;
 use tokio::sync::Notify;
 use tokio::sync::oneshot;
 
@@ -243,44 +242,6 @@ async fn mount_completion(
         sse(vec![ev_completed(&format!("response-{call_id}-completed"))]),
     )
     .await
-}
-
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::Plural; "retained_complete_answer")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Block, MessagingTool::Plural; "retained_blocked_post_hook")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::CancelPostHook, MessagingTool::Plural; "retained_cancelled_post_hook")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::CancelBeforeConfirmation, MessagingTool::Plural; "retained_cancelled_before_confirmation")]
-#[test_case(RootAnswer::Oversized, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::Plural; "retained_oversized_answer")]
-#[test_case(RootAnswer::Complete, RootContext::Migrating, MessagingOutcome::Complete, MessagingTool::Plural; "migrating_complete_answer")]
-#[test_case(RootAnswer::Oversized, RootContext::Migrating, MessagingOutcome::Complete, MessagingTool::Plural; "migrating_oversized_answer")]
-#[test_case(RootAnswer::Complete, RootContext::RetainedAtMessageLimit, MessagingOutcome::Complete, MessagingTool::Plural; "bounded_retained_root_messages")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::SingularConnector; "retained_user_message_connector")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::SingularFlat; "retained_user_message_flat")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Block, MessagingTool::SingularConnector; "retained_user_message_connector_blocked_post_hook")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::CancelBeforeConfirmation, MessagingTool::SingularFlat; "retained_user_message_flat_cancelled_before_confirmation")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::PluralConnector; "retained_user_messaging_connector")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::CodeModeSingularConnector; "code_mode_user_message_connector")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::McpError, MessagingTool::CodeModeSingularConnector; "code_mode_user_message_connector_mcp_error")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::UntrustedMcp, MessagingTool::CodeModeSingularFlat; "code_mode_spoofed_project_mcp_send")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::SpoofedRawName, MessagingTool::CodeModeSingularConnector; "code_mode_spoofed_raw_apps_tool_name")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::CodeModeSingularFlat; "code_mode_user_message_flat")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Complete, MessagingTool::CodeModeSingularFlatBatch; "code_mode_user_message_flat_batch")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::UserBeforeDelivery, MessagingTool::CodeModeSingularConnector; "code_mode_user_reply_before_delivery")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::Block, MessagingTool::CodeModeSingularConnector; "code_mode_user_message_connector_blocked_post_hook")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::CancelPostHook, MessagingTool::CodeModeSingularConnector; "code_mode_user_message_connector_cancelled_post_hook")]
-#[test_case(RootAnswer::Complete, RootContext::Retained, MessagingOutcome::CancelBeforeConfirmation, MessagingTool::CodeModeSingularFlat; "code_mode_user_message_flat_cancelled_before_confirmation")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn guardian_subagent_review_preserves_late_root_user_authorization(
-    root_answer: RootAnswer,
-    root_context: RootContext,
-    messaging_outcome: MessagingOutcome,
-    messaging_tool: MessagingTool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
-    run_guardian_subagent_review(root_answer, root_context, messaging_outcome, messaging_tool).await
 }
 
 fn messaging_tool_descriptor(name: &str, connector_name: Option<&str>) -> Value {

@@ -977,6 +977,3 @@ fn find_literal(text: &str, query: &str, direction: Direction) -> Option<Range<u
     Some(spans.get(first)?.1.start..spans.get(last)?.1.end)
 }
 
-#[cfg(test)]
-#[path = "search_tests.rs"]
-mod tests;

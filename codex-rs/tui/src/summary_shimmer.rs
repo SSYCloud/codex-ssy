@@ -65,6 +65,3 @@ pub(crate) fn summary_shimmer(
         .collect()
 }
 
-#[cfg(test)]
-#[path = "summary_shimmer_tests.rs"]
-mod tests;

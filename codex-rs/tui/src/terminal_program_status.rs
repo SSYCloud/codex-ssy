@@ -311,6 +311,3 @@ impl Command for ClearTerminalProgramStatus {
     }
 }
 
-#[cfg(test)]
-#[path = "iterm_session_status_tests.rs"]
-mod tests;

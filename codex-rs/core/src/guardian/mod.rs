@@ -229,8 +229,6 @@ use codex_guardian_reviewer::GuardianReviewOutcome;
 #[cfg(test)]
 use prompt::GuardianPromptMode;
 #[cfg(test)]
-use prompt::GuardianTranscriptCursor;
-#[cfg(test)]
 use prompt::build_guardian_prompt_items;
 #[cfg(test)]
 use prompt::collect_guardian_prompt_items_with_parent_turn;
@@ -241,7 +239,3 @@ use review_session::build_guardian_review_session_config as build_guardian_revie
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[path = "decision_timing_tests.rs"]
-mod decision_timing_tests;

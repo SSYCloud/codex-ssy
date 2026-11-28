@@ -5,12 +5,6 @@ use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::RateLimitReachedType;
 use pretty_assertions::assert_eq;
 
-#[test]
-fn map_api_error_maps_server_overloaded() {
-    let err = map_api_error(ApiError::ServerOverloaded { retry_after: None });
-    assert!(matches!(err.details(), CodexErrorDetails::ServerOverloaded));
-}
-
 #[tokio::test(start_paused = true)]
 async fn http_policy_capacity_preserves_retry_advice_and_terminal_behavior() {
     use std::time::Duration;

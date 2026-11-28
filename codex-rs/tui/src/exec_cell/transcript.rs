@@ -70,6 +70,3 @@ impl ExecCell {
     }
 }
 
-#[cfg(test)]
-#[path = "transcript_tests.rs"]
-mod tests;

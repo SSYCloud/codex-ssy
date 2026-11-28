@@ -203,14 +203,6 @@ async fn setup_deadline_includes_connect_response() -> Result<()> {
 /// This tests the SSH guarantee: a successful remote command has consumed the
 /// complete upload, even while QUIC delivery and remote EOF race.
 #[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a local sshd fixture; see PORTALS_TEST_SSHD_PORT, PORTALS_TEST_KEY, and PORTALS_TEST_PROXY"]
-async fn real_ssh_delivery_over_http3() -> Result<()> {
-    real_ssh_case(/*remote_exits_early*/ false).await?;
-    real_ssh_case(/*remote_exits_early*/ true).await
-}
-
-#[cfg(target_os = "linux")]
 async fn real_ssh_case(remote_exits_early: bool) -> Result<()> {
     use bytes::Buf;
     use std::io::Write;

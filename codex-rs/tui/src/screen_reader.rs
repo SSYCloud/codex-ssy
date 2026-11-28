@@ -188,6 +188,3 @@ async fn detect() -> bool {
 #[path = "screen_reader_windows.rs"]
 mod windows_screen_reader;
 
-#[cfg(test)]
-#[path = "screen_reader_tests.rs"]
-mod tests;

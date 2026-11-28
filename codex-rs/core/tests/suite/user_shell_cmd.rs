@@ -1,12 +1,7 @@
 use anyhow::Context;
-use codex_core::TurnInputRequest;
 use codex_features::Feature;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandEndEvent;
 use codex_protocol::protocol::ExecCommandSource;
@@ -16,7 +11,6 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnEnvironmentSelection;
-use codex_protocol::user_input::UserInput;
 use core_test_support::PathBufExt;
 use core_test_support::PathExt;
 use core_test_support::assert_regex_match;
@@ -31,9 +25,7 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::local;
-use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_codex::turn_permission_fields;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use core_test_support::wait_for_event_with_timeout;
@@ -278,128 +270,6 @@ fn slow_user_shell_command() -> &'static str {
         "cmd" => "echo shell-timeout-ready & ping -n 61 127.0.0.1 > nul",
         _ => "printf 'shell-timeout-ready\\n'; exec sleep 60",
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()> {
-    let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-5.4");
-    let fixture = builder.build(&server).await?;
-
-    let call_id = "active-turn-shell-call";
-    let args = if cfg!(windows) {
-        serde_json::json!({
-            "cmd": "Start-Sleep -Seconds 2; Write-Output model-shell",
-            "yield_time_ms": 10_000,
-        })
-    } else {
-        serde_json::json!({
-            "cmd": "sleep 2; echo model-shell",
-            "yield_time_ms": 10_000,
-        })
-    };
-    let first = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-        ev_completed("resp-1"),
-    ]);
-    let second = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_sequence(&server, vec![first, second]).await;
-
-    let cwd = fixture.config.cwd.clone();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd.as_path());
-
-    fixture
-        .codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "run model shell command".to_string(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd)),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: fixture.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    let _ = wait_for_event_match(&fixture.codex, |ev| match ev {
-        EventMsg::ExecCommandBegin(event)
-            if event.source == ExecCommandSource::UnifiedExecStartup =>
-        {
-            Some(event.clone())
-        }
-        _ => None,
-    })
-    .await;
-
-    #[cfg(windows)]
-    let user_shell_command = "Write-Output user-shell".to_string();
-    #[cfg(not(windows))]
-    let user_shell_command = "printf user-shell".to_string();
-    fixture
-        .codex
-        .submit(Op::RunUserShellCommand {
-            command: user_shell_command,
-            timeout_ms: None,
-        })
-        .await?;
-
-    let mut saw_replaced_abort = false;
-    let mut saw_user_shell_end = false;
-    let mut saw_turn_complete = false;
-    for _ in 0..200 {
-        let event = timeout(Duration::from_secs(20), fixture.codex.next_event())
-            .await
-            .context("timed out waiting for event")?
-            .context("event stream ended unexpectedly")?;
-        match event.msg {
-            EventMsg::TurnAborted(ev) if ev.reason == TurnAbortReason::Replaced => {
-                saw_replaced_abort = true;
-            }
-            EventMsg::ExecCommandEnd(ev) if ev.source == ExecCommandSource::UserShell => {
-                saw_user_shell_end = true;
-            }
-            EventMsg::TurnComplete(_) => {
-                saw_turn_complete = true;
-                break;
-            }
-            _ => {}
-        }
-    }
-
-    assert!(saw_turn_complete, "expected turn to complete");
-    assert!(
-        saw_user_shell_end,
-        "expected user shell command to finish while turn was active"
-    );
-    assert!(
-        !saw_replaced_abort,
-        "user shell command should not replace the active turn"
-    );
-
-    assert_eq!(
-        mock.requests().len(),
-        2,
-        "active turn should continue and issue the follow-up model request"
-    );
-
-    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

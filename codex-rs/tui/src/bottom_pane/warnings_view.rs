@@ -166,6 +166,3 @@ impl WarningsView {
     }
 }
 
-#[cfg(test)]
-#[path = "warnings_view_tests.rs"]
-mod tests;

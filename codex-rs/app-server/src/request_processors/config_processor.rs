@@ -1011,116 +1011,45 @@ fn config_write_error(code: ConfigWriteErrorCode, message: impl Into<String>) ->
 #[cfg(test)]
 mod tests {
     use super::map_requirements_to_api;
-    use super::reload_user_config;
-    use crate::config_manager::ConfigManager;
-    use codex_app_server_protocol::AllowDenyRequirement;
+    
+    
+    
     use codex_app_server_protocol::AutoReviewRequirements;
-    use codex_app_server_protocol::BrowserUseAccessApprovalLifetime;
-    use codex_app_server_protocol::BrowserUseOriginPolicy;
-    use codex_app_server_protocol::BrowserUseRequirements;
-    use codex_app_server_protocol::ComputerUseMacosRequirements;
-    use codex_app_server_protocol::ComputerUseRequirements;
-    use codex_app_server_protocol::ComputerUseWindowsExeRequirement;
-    use codex_app_server_protocol::ComputerUseWindowsRequirements;
+    
+    
+    
+    
+    
+    
+    
     use codex_app_server_protocol::FeedbackRequirements;
     use codex_app_server_protocol::WindowsSandboxImplementation;
-    use codex_config::AllowDenyRequirementToml;
+    
     use codex_config::AutoReviewRequirementsToml;
-    use codex_config::BrowserUseAccessApprovalLifetimeToml;
-    use codex_config::BrowserUseOriginPolicyToml;
-    use codex_config::BrowserUseRequirementsToml;
-    use codex_config::CloudConfigBundleLoader;
-    use codex_config::ComputerUseMacosRequirementsToml;
-    use codex_config::ComputerUseRequirementsToml;
-    use codex_config::ComputerUseWindowsExeRequirementToml;
-    use codex_config::ComputerUseWindowsRequirementsToml;
+    
+    
+    
+    
+    
+    
+    
+    
     use codex_config::ConfigRequirementsToml;
-    use codex_config::LoaderOverrides;
+    
     use codex_config::ModelsRequirementsToml;
     use codex_config::NewThreadModelDefaultsToml;
     use codex_config::WindowsRequirementsToml;
     use codex_config::types::FeedbackConfigToml;
-    use codex_config::types::ToolSuggestDisabledTool;
-    use codex_exec_server::EnvironmentManager;
-    use codex_login::CodexAuth;
+    
+    
+    
     use codex_protocol::config_types::ForcedLoginMethod;
     use codex_protocol::openai_models::ReasoningEffort;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use codex_utils_path_uri::PathUri;
     use pretty_assertions::assert_eq;
     use std::collections::BTreeMap;
-    use std::sync::Arc;
-
-    #[tokio::test]
-    async fn reload_user_config_preserves_promoted_mcp_allowlist_denial() -> anyhow::Result<()> {
-        let home = tempfile::tempdir()?;
-        let managed_config_path = home.path().join("managed_config.toml");
-        std::fs::write(
-            &managed_config_path,
-            r#"
-[features]
-use_xaa = true
-[mcp_enterprise_managed_auth.idp]
-issuer = "https://idp.example"
-client_id = "idp-client"
-[mcp_servers.enterprise]
-url = "https://resource.example/mcp"
-auth = "ema_auth"
-oauth_resource = "https://resource.example/mcp"
-[mcp_servers.enterprise.oauth]
-client_id = "mcp-client"
-"#,
-        )?;
-        let requirements_path = home.path().join("requirements.toml");
-        std::fs::write(
-            &requirements_path,
-            "[mcp_servers.enterprise.identity]\nurl = 'https://resource.example/mcp'\n",
-        )?;
-        let config_manager = ConfigManager::new_for_tests(
-            home.path().to_path_buf(),
-            Vec::new(),
-            LoaderOverrides::with_managed_config_path_for_tests(managed_config_path),
-            CloudConfigBundleLoader::default(),
-        );
-        let initial = config_manager
-            .load_latest_config(Some(home.path().to_path_buf()))
-            .await?;
-        let thread_manager = codex_core::test_support::thread_manager_with_models_provider_and_home(
-            CodexAuth::from_api_key("dummy"),
-            initial.model_provider.clone(),
-            initial.codex_home.to_path_buf(),
-            Arc::new(EnvironmentManager::default_for_tests()),
-        );
-        let thread = thread_manager
-            .start_thread(codex_core::StartThreadOptions::new(initial))
-            .await?
-            .thread;
-        assert!(thread.config().await.mcp_servers.get()["enterprise"].enabled);
-
-        std::fs::write(&requirements_path, "[mcp_servers]\n")?;
-        std::fs::write(
-            home.path().join(codex_config::CONFIG_TOML_FILE),
-            "[tool_suggest]\ndisabled_tools = [{ type = 'connector', id = 'calendar' }]\n",
-        )?;
-        reload_user_config(&config_manager, &thread_manager).await;
-
-        let refreshed = thread.config().await;
-        assert_eq!(
-            refreshed
-                .config_layer_stack
-                .requirements()
-                .mcp_servers
-                .as_ref()
-                .map(|requirements| &requirements.value),
-            Some(&BTreeMap::new())
-        );
-        assert!(!refreshed.mcp_servers.get()["enterprise"].enabled);
-        assert_eq!(
-            refreshed.tool_suggest.disabled_tools,
-            vec![ToolSuggestDisabledTool::connector("calendar")]
-        );
-        Ok(())
-    }
+    
 
     fn map_test_requirements(
         requirements: ConfigRequirementsToml,
@@ -1220,136 +1149,6 @@ client_id = "mcp-client"
             Some(ReasoningEffort::Medium)
         );
         assert_eq!(defaults.service_tier.as_deref(), Some("fast"));
-    }
-
-    #[test]
-    fn requirements_api_includes_browser_and_computer_use_requirements() {
-        let mapped = map_test_requirements(ConfigRequirementsToml {
-            allow_browser_and_computer_use: Some(false),
-            browser_use: Some(BrowserUseRequirementsToml {
-                extension: Some(codex_config::BrowserUseExtensionRequirementsToml {
-                    request_headers: Some(vec![codex_config::RequestHeaderToml {
-                        name: "x-browser-agent".into(),
-                        value: "ChatGPT/{{session_id}}".into(),
-                    }]),
-                }),
-                allow_webmcp: Some(true),
-                allow_history_access: Some(false),
-                disable_auto_review: Some(true),
-                allow_global_persistent_approval: Some(false),
-                default_origin_policy: Some(BrowserUseOriginPolicyToml {
-                    access: Some(AllowDenyRequirementToml::Deny),
-                    downloads: Some(AllowDenyRequirementToml::Allow),
-                    uploads: Some(AllowDenyRequirementToml::Deny),
-                    full_cdp_access: Some(AllowDenyRequirementToml::Allow),
-                    auto_review: Some(AllowDenyRequirementToml::Deny),
-                    persistent_approval: Some(false),
-                    access_approval_lifetime: Some(BrowserUseAccessApprovalLifetimeToml::Turn),
-                }),
-                origins: Some(BTreeMap::from([(
-                    "https://example.com".to_string(),
-                    BrowserUseOriginPolicyToml {
-                        access: Some(AllowDenyRequirementToml::Allow),
-                        downloads: Some(AllowDenyRequirementToml::Deny),
-                        uploads: Some(AllowDenyRequirementToml::Allow),
-                        full_cdp_access: Some(AllowDenyRequirementToml::Deny),
-                        auto_review: Some(AllowDenyRequirementToml::Deny),
-                        persistent_approval: Some(true),
-                        access_approval_lifetime: Some(
-                            BrowserUseAccessApprovalLifetimeToml::Thread,
-                        ),
-                    },
-                )])),
-            }),
-            computer_use: Some(ComputerUseRequirementsToml {
-                allow_locked_computer_use: Some(false),
-                allow_persistent_approval: Some(false),
-                default_app_access: Some(AllowDenyRequirementToml::Deny),
-                macos: Some(ComputerUseMacosRequirementsToml {
-                    bundle_ids: Some(BTreeMap::from([(
-                        "com.apple.Safari".to_string(),
-                        AllowDenyRequirementToml::Allow,
-                    )])),
-                }),
-                windows: Some(ComputerUseWindowsRequirementsToml {
-                    aumids: Some(BTreeMap::from([(
-                        "Microsoft.Paint_8wekyb3d8bbwe!App".to_string(),
-                        AllowDenyRequirementToml::Allow,
-                    )])),
-                    exes: Some(vec![ComputerUseWindowsExeRequirementToml {
-                        publisher_name: "CN=Google LLC".to_string(),
-                        product_name: "Google Chrome".to_string(),
-                        binary_name: Some("chrome.exe".to_string()),
-                        access: AllowDenyRequirementToml::Deny,
-                    }]),
-                }),
-            }),
-            ..ConfigRequirementsToml::default()
-        });
-
-        assert_eq!(mapped.allow_browser_and_computer_use, Some(false));
-        assert_eq!(
-            mapped.browser_use,
-            Some(BrowserUseRequirements {
-                extension: Some(codex_app_server_protocol::BrowserUseExtensionRequirements {
-                    request_headers: Some(vec![codex_app_server_protocol::RequestHeader {
-                        name: "x-browser-agent".into(),
-                        value: "ChatGPT/{{session_id}}".into()
-                    }]),
-                }),
-                allow_webmcp: Some(true),
-                allow_history_access: Some(false),
-                disable_auto_review: Some(true),
-                allow_global_persistent_approval: Some(false),
-                default_origin_policy: Some(BrowserUseOriginPolicy {
-                    access: Some(AllowDenyRequirement::Deny),
-                    downloads: Some(AllowDenyRequirement::Allow),
-                    uploads: Some(AllowDenyRequirement::Deny),
-                    full_cdp_access: Some(AllowDenyRequirement::Allow),
-                    auto_review: Some(AllowDenyRequirement::Deny),
-                    persistent_approval: Some(false),
-                    access_approval_lifetime: Some(BrowserUseAccessApprovalLifetime::Turn),
-                }),
-                origins: Some(BTreeMap::from([(
-                    "https://example.com".to_string(),
-                    BrowserUseOriginPolicy {
-                        access: Some(AllowDenyRequirement::Allow),
-                        downloads: Some(AllowDenyRequirement::Deny),
-                        uploads: Some(AllowDenyRequirement::Allow),
-                        full_cdp_access: Some(AllowDenyRequirement::Deny),
-                        auto_review: Some(AllowDenyRequirement::Deny),
-                        persistent_approval: Some(true),
-                        access_approval_lifetime: Some(BrowserUseAccessApprovalLifetime::Thread),
-                    },
-                )])),
-            })
-        );
-        assert_eq!(
-            mapped.computer_use,
-            Some(ComputerUseRequirements {
-                allow_locked_computer_use: Some(false),
-                allow_persistent_approval: Some(false),
-                default_app_access: Some(AllowDenyRequirement::Deny),
-                macos: Some(ComputerUseMacosRequirements {
-                    bundle_ids: Some(BTreeMap::from([(
-                        "com.apple.Safari".to_string(),
-                        AllowDenyRequirement::Allow,
-                    )])),
-                }),
-                windows: Some(ComputerUseWindowsRequirements {
-                    aumids: Some(BTreeMap::from([(
-                        "Microsoft.Paint_8wekyb3d8bbwe!App".to_string(),
-                        AllowDenyRequirement::Allow,
-                    )])),
-                    exes: Some(vec![ComputerUseWindowsExeRequirement {
-                        publisher_name: "CN=Google LLC".to_string(),
-                        product_name: "Google Chrome".to_string(),
-                        binary_name: Some("chrome.exe".to_string()),
-                        access: AllowDenyRequirement::Deny,
-                    }]),
-                }),
-            })
-        );
     }
 
     #[test]

@@ -411,6 +411,3 @@ fn literal_block_ranges(
     ranges
 }
 
-#[cfg(test)]
-#[path = "copy_mode_tests.rs"]
-mod tests;

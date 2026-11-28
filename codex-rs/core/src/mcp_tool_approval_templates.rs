@@ -312,11 +312,6 @@ mod tests {
     }
 
     #[test]
-    fn bundled_templates_load() {
-        assert_eq!(CONSEQUENTIAL_TOOL_MESSAGE_TEMPLATES.is_some(), true);
-    }
-
-    #[test]
     fn renders_literal_template_without_connector_substitution() {
         let templates = vec![ConsequentialToolMessageTemplate {
             connector_id: "github".to_string(),

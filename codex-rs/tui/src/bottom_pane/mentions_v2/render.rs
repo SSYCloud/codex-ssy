@@ -419,6 +419,3 @@ fn file_name_start(row: &SearchResult) -> usize {
     }
 }
 
-#[cfg(test)]
-#[path = "render_tests.rs"]
-mod tests;

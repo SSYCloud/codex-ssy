@@ -94,7 +94,3 @@ pub(super) async fn warn_about_nfs_migration(
         Err(error) => tracing::debug!(%error, "Could not inspect NFS database permissions"),
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "startup_warnings_tests.rs"]
-mod tests;

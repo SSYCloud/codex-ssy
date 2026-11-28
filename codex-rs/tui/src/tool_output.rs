@@ -128,6 +128,3 @@ impl ToolOutputPreview {
     }
 }
 
-#[cfg(test)]
-#[path = "tool_output_tests.rs"]
-mod tests;

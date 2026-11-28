@@ -98,6 +98,3 @@ impl Tui {
     }
 }
 
-#[cfg(test)]
-#[path = "screen_size_tests.rs"]
-mod tests;

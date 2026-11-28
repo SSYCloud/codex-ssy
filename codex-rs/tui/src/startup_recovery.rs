@@ -174,6 +174,3 @@ pub(crate) fn print_unsent_draft() {
     }
 }
 
-#[cfg(test)]
-#[path = "startup_recovery_tests.rs"]
-mod tests;

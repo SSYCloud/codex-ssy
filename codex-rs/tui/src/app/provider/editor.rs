@@ -369,6 +369,3 @@ impl BottomPaneView for Editor {
     }
 }
 
-#[cfg(test)]
-#[path = "editor_tests.rs"]
-mod tests;

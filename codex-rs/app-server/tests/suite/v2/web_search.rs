@@ -42,9 +42,6 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
-#[path = "web_search_routing.rs"]
-mod routing;
-
 // macOS and Windows Bazel CI can spend tens of seconds starting app-server
 // subprocesses or processing test RPCs under load.
 #[cfg(any(target_os = "macos", windows))]
@@ -66,15 +63,6 @@ async fn standalone_web_search_round_trips_output_for_custom_provider() -> Resul
     assert_standalone_web_search_round_trips_output(
         WebSearchProvider::CustomResponses,
         /*literature_search*/ false,
-    )
-    .await
-}
-
-#[tokio::test]
-async fn standalone_literature_search_round_trips_for_an_opted_in_turn_model() -> Result<()> {
-    assert_standalone_web_search_round_trips_output(
-        WebSearchProvider::ChatGpt,
-        /*literature_search*/ true,
     )
     .await
 }

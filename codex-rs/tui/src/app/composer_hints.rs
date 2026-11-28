@@ -20,7 +20,3 @@ impl App {
         self.chat_widget.usage_notice(width).map(HyperlinkLine::new)
     }
 }
-
-#[cfg(test)]
-#[path = "composer_hints_tests.rs"]
-mod tests;

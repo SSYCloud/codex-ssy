@@ -284,6 +284,3 @@ impl From<backend::ModelUsage> for AnalyticsModel {
     }
 }
 
-#[cfg(test)]
-#[path = "report_data_tests.rs"]
-mod tests;

@@ -53,7 +53,6 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 base64 = { workspace = true }
 assert_matches = { workspace = true }
-codex-exec-server-test-support = { workspace = true }
 codex-plugin = { workspace = true }
 codex-utils-cargo-bin = { workspace = true }
 insta = { workspace = true }

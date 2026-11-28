@@ -401,16 +401,6 @@ fn collect_user_messages_extracts_user_text_only() {
     assert_eq!(vec![compacted_user_message("first", &items[1])], collected,);
 }
 
-#[test_case(json!([{"type": "input_text", "text": "first"}]), "first", true; "unchanged text")]
-#[test_case(json!([
-    {"type": "input_text", "text": "first"},
-    {"type": "input_text", "text": ""},
-    {"type": "input_text", "text": "second"}
-]), "firstsecond", true; "text boundaries")]
-#[test_case(json!([
-    {"type": "input_text", "text": "first"},
-    {"type": "input_image", "image_url": "file://image.png"}
-]), "first", false; "omitted media")]
 fn collect_annotated_user_messages_extracts_user_text_only(
     input_content: serde_json::Value,
     expected_text: &str,

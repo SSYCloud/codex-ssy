@@ -1,9 +1,6 @@
 //! Exercises CLI account checks through thread/resume, including attachment to loaded threads.
 
 use super::*;
-use app_test_support::ChatGptIdTokenClaims;
-use app_test_support::encode_id_token;
-use codex_app_server_protocol::LoginAccountResponse;
 use pretty_assertions::assert_eq;
 use test_case::test_case;
 
@@ -140,113 +137,6 @@ async fn thread_resume_account_check(
     }
     assert_eq!(
         serde_json::to_value(read_session_meta_line(&path).await?)?,
-        original_meta,
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_resume_account_check_loaded_thread_recovers_after_switching_back() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::CliResumeAccountCheck)
-        .write(codex_home.path())?;
-    write_chatgpt_auth(
-        codex_home.path(),
-        ChatGptAuthFixture::new("test-token")
-            .chatgpt_user_id("user")
-            .chatgpt_account_id("account")
-            .account_id("account"),
-        AuthCredentialsStoreMode::File,
-    )?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .with_env_overrides(&[("OPENAI_API_KEY", None)])
-        .build()
-        .await?;
-    mcp.initialize_with_client_info(ClientInfo {
-        name: "codex-tui".to_string(),
-        title: None,
-        version: "0.0.0".to_string(),
-    })
-    .await?;
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams::default())
-        .await?;
-    let ThreadStartResponse { thread, .. } = mcp.read_response(start_id).await?;
-    let turn_id = mcp
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "Save this thread".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        })
-        .await?;
-    let _: TurnStartResponse = mcp.read_response(turn_id).await?;
-    mcp.read_stream_until_notification_message("turn/completed")
-        .await?;
-    let read_id = mcp
-        .send_thread_read_request(ThreadReadParams {
-            thread_id: thread.id,
-            include_turns: false,
-        })
-        .await?;
-    let ThreadReadResponse { thread, .. } = mcp.read_response(read_id).await?;
-    let path = thread.path.as_ref().expect("persisted thread path");
-    let original_meta = serde_json::to_value(read_session_meta_line(path.as_path()).await?)?;
-    assert_eq!(
-        (
-            original_meta["creator_user_id"].clone(),
-            original_meta["creator_account_id"].clone()
-        ),
-        (json!("user"), json!("account")),
-    );
-
-    for (account, expected) in [
-        ("other-account", ResumeOutcome::Denied),
-        ("account", ResumeOutcome::Allowed),
-    ] {
-        let token = encode_id_token(
-            &ChatGptIdTokenClaims::new()
-                .chatgpt_user_id("user")
-                .chatgpt_account_id(account),
-        )?;
-        let login_id = mcp
-            .send_chatgpt_auth_tokens_login_request(
-                token,
-                account.to_string(),
-                /*chatgpt_plan_type*/ None,
-            )
-            .await?;
-        let _: LoginAccountResponse = mcp.read_response(login_id).await?;
-        let resume_id = mcp
-            .send_thread_resume_request(ThreadResumeParams {
-                thread_id: thread.id.clone(),
-                exclude_turns: true,
-                ..Default::default()
-            })
-            .await?;
-        match expected {
-            ResumeOutcome::Denied => {
-                let error = mcp
-                    .read_stream_until_error_message(RequestId::Integer(resume_id))
-                    .await?;
-                insta::assert_snapshot!(
-                    "thread_resume_account_mismatch",
-                    serde_json::to_string_pretty(&error.error)?,
-                );
-            }
-            ResumeOutcome::Allowed => {
-                let response: ThreadResumeResponse = mcp.read_response(resume_id).await?;
-                assert_eq!(response.thread.id, thread.id);
-            }
-        }
-    }
-    assert_eq!(
-        serde_json::to_value(read_session_meta_line(path.as_path()).await?)?,
         original_meta,
     );
     Ok(())

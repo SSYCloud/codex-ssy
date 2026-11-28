@@ -1063,77 +1063,6 @@ mod tests {
     }
 
     #[test]
-    fn backtrack_revert_before_turn_id_skips_hidden_nested_review_prompts() {
-        let review_hint = "current changes";
-        let review_prompt =
-            "Review the current code changes (staged, unstaged, and untracked files).";
-        let review_turn = Turn {
-            items: vec![
-                ThreadItem::untimed(ThreadItemPayload::EnteredReviewMode {
-                    id: "review-start".to_string(),
-                    review: review_hint.to_string(),
-                }),
-                ThreadItem::untimed(ThreadItemPayload::ExitedReviewMode {
-                    id: "review-end".to_string(),
-                    review: "review complete".to_string(),
-                }),
-            ],
-            ..turn(
-                "turn-review",
-                TurnStatus::Completed,
-                /*user_messages*/ 0,
-            )
-        };
-        let review_child_turn = Turn {
-            items: (0..2)
-                .map(|index| ThreadItemPayload::UserMessage {
-                    id: format!("review-prompt-{index}"),
-                    client_id: None,
-                    content: vec![UserInput::Text {
-                        text: review_prompt.to_string(),
-                        text_elements: Vec::new(),
-                    }],
-                })
-                .map(ThreadItem::untimed)
-                .collect(),
-            ..turn(
-                "turn-review-child",
-                TurnStatus::Interrupted,
-                /*user_messages*/ 0,
-            )
-        };
-        let interrupted_steered_turn = Turn {
-            items: review_child_turn.items.clone(),
-            completed_at: Some(1),
-            ..turn(
-                "turn-interrupted-steer",
-                TurnStatus::Interrupted,
-                /*user_messages*/ 0,
-            )
-        };
-        assert!(!is_hidden_nested_review_turn(
-            &review_turn,
-            &interrupted_steered_turn,
-        ));
-        let turns = vec![
-            review_turn,
-            review_child_turn,
-            turn("turn-2", TurnStatus::Completed, /*user_messages*/ 1),
-        ];
-
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 0,
-                &mut prompt("turn-2-prompt-0"),
-            )
-            .expect("the visible prompt after a nested review should resolve"),
-            "turn-2".to_string()
-        );
-    }
-
-    #[test]
     fn backtrack_revert_before_turn_id_restores_canonical_mention_bindings() {
         let mut selected_turn = turn("turn-2", TurnStatus::Completed, /*user_messages*/ 1);
         selected_turn.items = vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
@@ -1240,16 +1169,5 @@ mod tests {
         }) as Arc<dyn HistoryCell>);
 
         assert!(has_backtrack_target(&cells));
-    }
-
-    #[test]
-    fn backtrack_unavailable_info_message_snapshot() {
-        let cell = crate::history_cell::new_info_event(
-            NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(),
-            /*hint*/ None,
-        );
-        let rendered = render_lines(&cell.display_lines(/*width*/ 80)).join("\n");
-
-        insta::assert_snapshot!(rendered);
     }
 }

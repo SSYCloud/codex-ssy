@@ -9,7 +9,13 @@ use codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
 use codex_config::McpServerConfig;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
-use codex_exec_server_test_support::environment_manager_without_environments;
+fn environment_manager_without_environments() -> codex_exec_server::EnvironmentManager {
+    codex_exec_server::EnvironmentManager::without_environments(
+        codex_http_client::HttpClientFactory::new(
+            codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+        ),
+    )
+}
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_rmcp_client::McpOAuthRefreshMode;
 use pretty_assertions::assert_eq;

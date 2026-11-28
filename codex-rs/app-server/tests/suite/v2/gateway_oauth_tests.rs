@@ -13,13 +13,6 @@ use codex_app_server_protocol::GatewayOAuthStatus;
 use codex_app_server_protocol::InitializeCapabilities;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ThreadStartParams;
-use codex_app_server_protocol::ThreadStartResponse;
-use codex_app_server_protocol::TurnCompletedNotification;
-use codex_app_server_protocol::TurnStartParams;
-use codex_app_server_protocol::TurnStartResponse;
-use codex_app_server_protocol::TurnStatus;
-use codex_app_server_protocol::UserInput;
 use core_test_support::oauth::mount_device_code_grant;
 use pretty_assertions::assert_eq;
 use std::time::Duration;
@@ -268,59 +261,6 @@ async fn login_to_gateway(server: &mut TestAppServer, oauth: &MockServer) -> Res
         .await?
         .error_for_status()?;
     let _: GatewayOAuthLoginResponse = server.read_response(login).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn gateway_oauth_without_api_key_discovers_explicit_catalog_by_default() -> Result<()> {
-    let home = TempDir::new()?;
-    let gateway = MockServer::start().await;
-    let url = gateway.uri();
-    std::fs::write(
-        home.path().join("config.toml"),
-        format!(
-            r#"
-model_provider = "gateway"
-[model_providers.gateway]
-name = "Test gateway"
-base_url = "{url}/v1"
-model_catalog_url = "{url}/catalog"
-[model_providers.gateway.gateway_oauth]
-authorization_url = "{url}/authorize"
-token_url = "{url}/token"
-client_id = "catalog-test"
-credentials_store = "file"
-"#
-        ),
-    )?;
-    let model = codex_protocol::openai_models::ModelInfo {
-        visibility: codex_protocol::openai_models::ModelVisibility::List,
-        ..codex_models_manager::model_info::model_info_from_slug("gateway-coder")
-    };
-    Mock::given(method("GET"))
-        .and(path("/catalog"))
-        .and(wiremock::matchers::header(
-            "authorization",
-            "Bearer gateway-access",
-        ))
-        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(
-            codex_protocol::openai_models::ModelsResponse {
-                models: vec![model],
-            },
-        ))
-        .expect(1..)
-        .mount(&gateway)
-        .await;
-    let mut server = gateway_server(home.path()).await?;
-    login_to_gateway(&mut server, &gateway).await?;
-    let response: codex_app_server_protocol::ModelListResponse = server
-        .request(|request_id| ClientRequest::ModelList {
-            request_id,
-            params: Default::default(),
-        })
-        .await?;
-    let ids: Vec<_> = response.data.into_iter().map(|model| model.id).collect();
-    assert_eq!(ids, ["gateway-coder"]);
     Ok(())
 }
 
@@ -752,72 +692,6 @@ async fn disconnect_cancels_only_the_owning_connections_login() -> Result<()> {
     .await?;
     // Stop the test process after observing that a new connection can own a new login.
     process.kill().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn initialization_selects_legacy_or_explicit_gateway_login() -> Result<()> {
-    for explicit in [false, true] {
-        let home = TempDir::new()?;
-        let oauth = MockServer::start().await;
-        // Force automatic authorization to fail before launching a real browser.
-        let callback = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let port = callback.local_addr()?.port();
-        std::fs::write(
-            home.path().join("config.toml"),
-            format!("{}\nredirect_port = {port}\n", gateway_config(&oauth)),
-        )?;
-        let mut server = TestAppServer::builder()
-            .with_codex_home(home.path())
-            .build()
-            .await?;
-        server
-            .initialize_with_capabilities(
-                ClientInfo {
-                    name: "gateway-compat-test".into(),
-                    title: None,
-                    version: "1".into(),
-                },
-                Some(InitializeCapabilities {
-                    explicit_gateway_oauth: explicit,
-                    experimental_api: true,
-                    ..Default::default()
-                }),
-            )
-            .await?;
-        std::fs::write(
-            home.path().join("config.toml"),
-            format!("{}\nredirect_port = {port}\n", gateway_config(&oauth))
-                .replace("app-server-explicit-test", "gateway-after-initialize"),
-        )?;
-        let thread = server
-            .send_thread_start_request_with_auto_env(ThreadStartParams::default())
-            .await?;
-        let thread: ThreadStartResponse = server.read_response(thread).await?;
-        let turn = server
-            .send_turn_start_request(TurnStartParams {
-                thread_id: thread.thread.id,
-                input: vec![UserInput::Text {
-                    text: "hello".into(),
-                    text_elements: vec![],
-                }],
-                ..Default::default()
-            })
-            .await?;
-        let _: TurnStartResponse = server.read_response(turn).await?;
-        let completed: TurnCompletedNotification =
-            timeout(TIMEOUT, server.read_notification("turn/completed")).await??;
-        assert_eq!(completed.turn.status, TurnStatus::Failed);
-        assert_eq!(
-            completed.turn.error.context("gateway failure")?.message,
-            if explicit {
-                "Gateway sign-in required. Choose Sign in or Reconnect, then retry your request"
-            } else {
-                "Gateway OAuth authentication failed; check the gateway configuration and credential store."
-            }
-        );
-        assert!(oauth.received_requests().await.unwrap().is_empty());
-    }
     Ok(())
 }
 

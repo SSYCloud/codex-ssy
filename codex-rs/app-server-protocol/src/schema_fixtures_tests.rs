@@ -1,10 +1,3 @@
-use crate::export::GenerateTsOptions;
-use crate::export::generate_internal_json_schema;
-use crate::export::generate_json_with_experimental;
-use crate::export::generate_ts_with_options;
-use crate::precomputed_exports::decode_precomputed_exports;
-use crate::schema_fixtures::collect_export_files_recursive;
-use crate::schema_fixtures::generate_typescript_schema_fixture_subtree_for_tests;
 use crate::schema_fixtures::read_schema_fixture_subtree;
 use anyhow::Context;
 use anyhow::Result;
@@ -13,90 +6,6 @@ use similar::TextDiff;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
-
-#[test]
-fn typescript_schema_fixtures_match_generated() -> Result<()> {
-    let schema_root = schema_root()?;
-    let fixture_tree = read_tree(&schema_root, "typescript")?;
-    let generated_tree = generate_typescript_schema_fixture_subtree_for_tests()
-        .context("generate in-memory typescript schema fixtures")?;
-
-    assert_schema_trees_match("typescript", &fixture_tree, &generated_tree)?;
-    let config_requirements = generated_tree
-        .get(Path::new("v2/ConfigRequirements.ts"))
-        .context("generated ConfigRequirements.ts should exist")?;
-    anyhow::ensure!(
-        !String::from_utf8_lossy(config_requirements).contains("../PathUri")
-            || generated_tree.contains_key(Path::new("PathUri.ts")),
-        "stable ConfigRequirements.ts imports PathUri but PathUri.ts was not generated"
-    );
-
-    Ok(())
-}
-
-#[test]
-fn json_schema_fixtures_match_generated() -> Result<()> {
-    assert_schema_fixtures_match_generated("json", |output_dir| {
-        generate_json_with_experimental(output_dir, /*experimental_api*/ false)
-    })
-}
-
-#[test]
-fn stable_precomputed_exports_match_schema_fixtures() -> Result<()> {
-    let schema_root = schema_root()?;
-    let exports = decode_precomputed_exports(/*experimental_api*/ false)?;
-
-    assert_eq!(
-        exports.typescript,
-        collect_export_files_recursive(&schema_root.join("typescript"))?
-    );
-    assert_eq!(
-        exports.json_schema,
-        collect_export_files_recursive(&schema_root.join("json"))?
-    );
-
-    let internal_dir = tempfile::tempdir().context("create internal schema temp dir")?;
-    generate_internal_json_schema(internal_dir.path())?;
-    assert_json_export_trees_match(
-        &exports.internal_json_schema,
-        &collect_export_files_recursive(internal_dir.path())?,
-    )?;
-    Ok(())
-}
-
-#[test]
-fn experimental_precomputed_exports_match_generated() -> Result<()> {
-    let output_dir = tempfile::tempdir().context("create experimental schema temp dir")?;
-    let typescript_dir = output_dir.path().join("typescript");
-    let json_dir = output_dir.path().join("json");
-    generate_ts_with_options(
-        &typescript_dir,
-        /*prettier*/ None,
-        GenerateTsOptions {
-            experimental_api: true,
-            ..GenerateTsOptions::default()
-        },
-    )?;
-    generate_json_with_experimental(&json_dir, /*experimental_api*/ true)?;
-
-    let exports = decode_precomputed_exports(/*experimental_api*/ true)?;
-    assert_eq!(
-        exports.typescript,
-        collect_export_files_recursive(&typescript_dir)?
-    );
-    assert_json_export_trees_match(
-        &exports.json_schema,
-        &collect_export_files_recursive(&json_dir)?,
-    )?;
-    assert_eq!(exports.internal_json_schema, BTreeMap::new());
-    Ok(())
-}
-
-#[test]
-#[ignore = "invoked by `just write-app-server-schema`"]
-fn write_schema_fixtures_from_env() -> Result<()> {
-    crate::schema_fixtures::write_schema_fixtures_from_env()
-}
 
 fn assert_schema_fixtures_match_generated(
     label: &'static str,

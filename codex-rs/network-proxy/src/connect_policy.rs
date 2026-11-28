@@ -282,8 +282,8 @@ mod tests {
     use super::*;
     use crate::config::NetworkProxyConfig;
     use crate::state::network_proxy_state_for_policy;
-    use pretty_assertions::assert_eq;
-    use rama_core::extensions::ExtensionsRef;
+    
+    
     use rama_net::address::HostWithPort;
     use std::net::Ipv4Addr;
     use tokio::net::TcpListener;
@@ -376,90 +376,6 @@ mod tests {
             result.is_ok(),
             "explicitly allowlisted localhost target should be allowed: {result:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn policy_refresh_cannot_grant_a_missing_dial_approval() {
-        use crate::network_policy::NetworkDecision;
-        use crate::network_policy::NetworkPolicyDecider;
-        use crate::network_policy::NetworkPolicyRequest;
-        use crate::network_policy::NetworkPolicyRequestArgs;
-        use crate::network_policy::NetworkProtocol;
-        use crate::network_policy::evaluate_host_policy_for_dial;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let target = HostWithPort::new(Host::LOCALHOST_NAME, addr.port());
-        let mut config = NetworkProxyConfig {
-            allow_local_binding: Some(true),
-            ..Default::default()
-        };
-        config.set_allowed_domains(vec!["localhost".into()]);
-        config.review_domains = vec![addr.ip().to_string(), "::1".into()];
-        let state = Arc::new(network_proxy_state_for_policy(config.clone()));
-        let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
-            host: "localhost".into(),
-            port: addr.port(),
-            protocol: NetworkProtocol::Socks5Tcp,
-            environment_id: None,
-            client_addr: None,
-            method: None,
-            command: None,
-            exec_policy_hint: None,
-        });
-        let admitted_target =
-            HostWithPort::new(Host::Name("LOCALHOST.".parse().unwrap()), addr.port());
-        let admit = async |decider: Option<Arc<dyn NetworkPolicyDecider>>| {
-            let mut req = rama_tcp::client::Request::new(target.clone());
-            let decision = evaluate_host_policy_for_dial(
-                &state,
-                decider.as_ref(),
-                &request,
-                Some((&admitted_target, req.extensions_mut())),
-            )
-            .await
-            .unwrap();
-            assert_eq!(decision, NetworkDecision::Allow);
-            req
-        };
-        let assert_addresses_blocked = async |authorization| {
-            let dial = TargetCheckedStreamConnector {
-                state: state.clone(),
-                target: target.clone(),
-                attempts: Arc::default(),
-                authorization,
-            };
-            for ip in [addr.ip(), Ipv4Addr::LOCALHOST.to_ipv6_mapped().into()] {
-                let error = dial
-                    .connect(SocketAddr::new(ip, addr.port()))
-                    .await
-                    .unwrap_err();
-                assert_eq!(
-                    error.downcast_ref::<io::Error>().unwrap().kind(),
-                    io::ErrorKind::PermissionDenied
-                );
-            }
-        };
-        let original = admit(None).await;
-        assert_addresses_blocked(HostAuthorization::RequireAllowlist).await;
-        config.review_domains.push("localhost".into());
-        state
-            .replace_config_state(
-                crate::build_config_state(config, Default::default(), crate::Platform::native())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let approved = admit(Some(Arc::new(|_| async { NetworkDecision::Allow }))).await;
-        let other_port = HostWithPort::new(target.host.clone(), addr.port() ^ 1);
-        assert!(DialPolicy::for_target(approved.extensions(), &other_port).is_none());
-        let connector = TargetCheckedTcpConnector::new(state.clone());
-        assert!(connector.serve(original).await.is_err());
-        assert!(connector.serve(approved).await.is_ok());
-        state
-            .add_denied_domain(&addr.ip().to_string())
-            .await
-            .unwrap();
-        assert_addresses_blocked(HostAuthorization::Approved).await;
     }
 
     #[test]

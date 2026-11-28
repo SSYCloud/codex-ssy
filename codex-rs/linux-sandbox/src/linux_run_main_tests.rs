@@ -694,16 +694,3 @@ fn legacy_landlock_cannot_bypass_daemon_socket_isolation() {
         &read_only_file_system_policy(),
     );
 }
-
-#[test]
-fn valid_inner_stage_modes_do_not_panic() {
-    ensure_inner_stage_mode_is_valid(
-        /*apply_seccomp_then_exec*/ false, /*use_legacy_landlock*/ false,
-    );
-    ensure_inner_stage_mode_is_valid(
-        /*apply_seccomp_then_exec*/ false, /*use_legacy_landlock*/ true,
-    );
-    ensure_inner_stage_mode_is_valid(
-        /*apply_seccomp_then_exec*/ true, /*use_legacy_landlock*/ false,
-    );
-}

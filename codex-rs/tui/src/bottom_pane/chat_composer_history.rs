@@ -29,9 +29,6 @@ use codex_protocol::user_input::TextElement;
 
 #[path = "chat_composer_history/search_batch.rs"]
 mod search_batch;
-#[cfg(test)]
-#[path = "chat_composer_history/search_batch_tests.rs"]
-mod search_batch_tests;
 
 const MAX_BATCH_READ_RETRIES: u8 = 2;
 

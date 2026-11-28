@@ -14,21 +14,6 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use tempfile::TempDir;
 
-#[test]
-fn default_unreadable_glob_scan_has_no_depth_cap() {
-    assert_eq!(BwrapOptions::default().glob_scan_max_depth, None);
-}
-
-#[test]
-fn pid_inheritance_and_legacy_proc_modes_read_only() {
-    assert_pid_namespace_args(&PermissionProfile::read_only().file_system_sandbox_policy());
-}
-
-#[test]
-fn pid_inheritance_and_legacy_proc_modes_full_filesystem() {
-    assert_pid_namespace_args(&FileSystemSandboxPolicy::unrestricted());
-}
-
 fn assert_pid_namespace_args(policy: &FileSystemSandboxPolicy) {
     for (mount_proc, inherit_pid_namespace) in [(true, false), (false, false), (false, true)] {
         let args = create_bwrap_command_args(

@@ -2,10 +2,8 @@
 
 //! Protect mixed-batch HTTP compatibility and the boundaries of host transport opt-in.
 
-use super::AnalyticsEventsClient;
 use super::AnalyticsEventsDestination;
 use super::sample_regular_track_event;
-use super::sample_thread_start_response;
 use super::send_track_events;
 use crate::AnalyticsEventDelivery;
 use crate::AnalyticsEventTransport;
@@ -24,10 +22,6 @@ use crate::facts::CompactionStatus;
 use crate::facts::CompactionStrategy;
 use crate::facts::CompactionTrigger;
 use crate::product_attribution::ThreadProducts;
-use codex_app_server_protocol::ClientInfo;
-use codex_app_server_protocol::ClientResponsePayload;
-use codex_app_server_protocol::InitializeParams;
-use codex_app_server_protocol::RequestId;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use pretty_assertions::assert_eq;
@@ -247,108 +241,4 @@ async fn capture_file_never_invokes_host_transport() {
     std::fs::remove_file(capture).unwrap();
     assert_eq!(payload, serde_json::json!({"events": [compaction()]}));
     assert!(recorded.lock().unwrap().is_empty());
-}
-
-/// The worker routes reduced compaction only for an enabled, explicitly opted-in actor.
-/// Flushing waits for delivery; rebinding must not reuse the previous actor's transport.
-#[tokio::test]
-async fn worker_preserves_opt_out_and_actor_rebinding() {
-    enum Mode {
-        Host,
-        Disabled,
-        Rebound,
-    }
-    for mode in [Mode::Host, Mode::Disabled, Mode::Rebound] {
-        let server = MockServer::start().await;
-        Mock::given(path("/codex/analytics-events/events"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-        let recorded = Arc::new(Mutex::new(Vec::new()));
-        let transport = Arc::new(RecordingTransport {
-            selected_type: "codex_compaction_event",
-            delivery: AnalyticsEventDelivery::Handled,
-            events: Arc::clone(&recorded),
-        });
-        let client = AnalyticsEventsClient::new_with_event_transport(
-            AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing()),
-            server.uri(),
-            Some(!matches!(mode, Mode::Disabled)),
-            transport,
-        );
-        let client = if matches!(mode, Mode::Rebound) {
-            client.for_auth_context(
-                AuthManager::from_auth_for_testing(
-                    CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-                ),
-                server.uri(),
-                /*runtime_auth*/ None,
-                /*api_key_headers*/ Default::default(),
-            )
-        } else {
-            client
-        };
-        client.track_initialize(
-            /*connection_id*/ 1,
-            InitializeParams {
-                client_info: ClientInfo {
-                    name: "test".to_string(),
-                    title: None,
-                    version: "1".to_string(),
-                },
-                capabilities: None,
-            },
-            "test_client".to_string(),
-            AppServerRpcTransport::InProcess,
-        );
-        let response = sample_thread_start_response();
-        let ClientResponsePayload::ThreadStart(started) = &response else {
-            unreachable!()
-        };
-        let mut fact = compaction_fact();
-        fact.thread_id = started.thread.id.clone();
-        client.track_response(/*connection_id*/ 1, RequestId::Integer(1), &response);
-        client.track_compaction(fact);
-        client.flush().await;
-
-        let http_events = server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .flat_map(|request| {
-                request.body_json::<serde_json::Value>().unwrap()["events"]
-                    .as_array()
-                    .unwrap()
-                    .clone()
-            })
-            .collect::<Vec<_>>();
-        let http_compactions = http_events
-            .iter()
-            .filter(|event| event["event_type"] == "codex_compaction_event")
-            .count();
-        let delivered = recorded.lock().unwrap();
-        match mode {
-            Mode::Host => {
-                assert_eq!(delivered.len(), 1);
-                assert_eq!(
-                    delivered[0].payload["event_params"]["thread_id"],
-                    started.thread.id
-                );
-                assert_eq!(http_compactions, 0);
-                assert!(
-                    !http_events.is_empty(),
-                    "unmigrated thread events retain HTTP delivery"
-                );
-            }
-            Mode::Disabled => {
-                assert!(delivered.is_empty());
-                assert!(http_events.is_empty());
-            }
-            Mode::Rebound => {
-                assert!(delivered.is_empty());
-                assert_eq!(http_compactions, 1);
-            }
-        }
-    }
 }

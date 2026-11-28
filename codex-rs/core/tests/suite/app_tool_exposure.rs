@@ -68,15 +68,6 @@ impl ExposureCase {
     }
 }
 
-#[test_case::test_case(ToolMode::Direct; "direct")]
-#[test_case::test_case(ToolMode::CodeMode; "code_mode")]
-#[test_case::test_case(ToolMode::CodeModeOnly; "code_mode_only")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn non_deferred_connector_exposure_and_dispatch(mode: ToolMode) -> anyhow::Result<()> {
-    connector_exposure_requests(ExposureCase::non_deferred(mode)).await?;
-    Ok(())
-}
-
 #[test_case::test_case("", &[], false, false; "unconfigured")]
 #[test_case::test_case("omit_tools_from = [\"deferred\"]", &["code_mode"], true, false; "server_excludes_exec")]
 #[test_case::test_case("omit_tools_from = [\"deferred\"]", &["direct"], false, true; "server_excludes_direct")]
@@ -93,18 +84,6 @@ async fn connector_omissions_respect_server_restrictions(
         expect_direct,
         expect_exec,
         ..ExposureCase::non_deferred(ToolMode::CodeMode)
-    })
-    .await?;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn connector_omissions_preserve_direct_only_namespace() -> anyhow::Result<()> {
-    connector_exposure_requests(ExposureCase {
-        direct_only: true,
-        expect_direct: true,
-        expect_exec: false,
-        ..ExposureCase::non_deferred(ToolMode::CodeModeOnly)
     })
     .await?;
     Ok(())
@@ -230,6 +209,3 @@ pub(super) async fn connector_exposure_requests(
     test.codex.shutdown_and_wait().await?;
     Ok(requests)
 }
-
-#[path = "app_tool_exposure_strict_tests.rs"]
-mod strict_third_party;

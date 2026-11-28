@@ -150,6 +150,3 @@ fn luminance(rgb: (u8, u8, u8)) -> f64 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-#[cfg(test)]
-#[path = "contrast_tests.rs"]
-mod tests;

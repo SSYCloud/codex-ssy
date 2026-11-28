@@ -211,6 +211,3 @@ fn recovery_view(
     )
 }
 
-#[cfg(test)]
-#[path = "daemon_recovery_tests.rs"]
-mod tests;

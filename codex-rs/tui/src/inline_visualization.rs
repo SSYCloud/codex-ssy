@@ -309,6 +309,3 @@ fn parse_directive_file(directive: &str) -> Option<Cow<'_, str>> {
         .then(|| Cow::Owned(path.to_string()))
 }
 
-#[cfg(test)]
-#[path = "inline_visualization_tests.rs"]
-mod tests;

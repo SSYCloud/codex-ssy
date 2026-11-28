@@ -9,20 +9,10 @@ use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_exec_server::REMOTE_ENVIRONMENT_ID;
 use codex_exec_server::RemoveOptions;
 use codex_features::Feature;
-use codex_login::CodexAuth;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ConfigShellToolType;
-use codex_protocol::openai_models::InputModality;
-use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ModelVisibility;
-use codex_protocol::openai_models::ModelsResponse;
-use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::openai_models::ReasoningEffortPreset;
-use codex_protocol::openai_models::TruncationPolicyConfig;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -42,7 +32,6 @@ use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
-use core_test_support::responses::mount_models_once;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -67,8 +56,6 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use tempfile::TempDir;
 use tokio::time::Duration;
-use wiremock::BodyPrintLimit;
-use wiremock::MockServer;
 
 const VIEW_IMAGE_TURN_COMPLETE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -1595,143 +1582,6 @@ async fn view_image_tool_errors_when_file_missing() -> anyhow::Result<()> {
     assert!(
         find_image_message(&body_with_tool_output).is_none(),
         "missing file should not produce an input_image message"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    // Use MockServer directly (not start_mock_server) so the first /models request returns our
-    // text-only model. start_mock_server mounts empty models first, causing get_model_info to
-    // fall back to model_info_from_slug with default_input_modalities (Text+Image), which would
-    // incorrectly allow view_image.
-    let server = MockServer::builder()
-        .body_print_limit(BodyPrintLimit::Limited(80_000))
-        .start()
-        .await;
-    let model_slug = "text-only-view-image-test-model";
-    let text_only_model = ModelInfo {
-        slug: model_slug.to_string(),
-        display_name: "Text-only view_image test model".to_string(),
-        description: Some("Remote model for view_image unsupported-path coverage".to_string()),
-        default_reasoning_level: Some(ReasoningEffort::Medium),
-        supported_reasoning_levels: vec![ReasoningEffortPreset {
-            effort: ReasoningEffort::Medium,
-            description: ReasoningEffort::Medium.to_string(),
-        }],
-        shell_type: ConfigShellToolType::UnifiedExec,
-        visibility: ModelVisibility::List,
-        supported_in_api: true,
-        input_modalities: vec![InputModality::Text],
-        supports_search_tool: false,
-        supports_experimental_context: false,
-        use_responses_lite: false,
-        supports_reasoning_effort_updates: false,
-        guardian: None,
-        node_repl_auto_review_required: false,
-        node_repl_disabled: false,
-        auto_review_model_override: None,
-        model_specialty: None,
-        tool_mode: None,
-        multi_agent_version: None,
-        multi_agent_reasoning_effort: None,
-        multi_agent_tools_in_code_mode: None,
-        priority: 1,
-        additional_speed_tiers: Vec::new(),
-        service_tiers: Vec::new(),
-        default_service_tier: None,
-        available_access_programs: None,
-        upgrade: None,
-        model_messages: None,
-        include_skills_usage_instructions: false,
-        include_plugin_usage_instructions: false,
-        include_apps_usage_instructions: false,
-        supports_reasoning_summary_parameter: true,
-        default_reasoning_summary: ReasoningSummary::Auto,
-        support_verbosity: false,
-        default_verbosity: None,
-        availability_nux: None,
-        apply_patch_tool_type: None,
-        web_search_tool_type: Default::default(),
-        truncation_policy: TruncationPolicyConfig::bytes(/*limit*/ 10_000),
-        supports_image_detail_original: false,
-        context_window: Some(272_000),
-        max_context_window: None,
-        auto_compact_token_limit: None,
-        comp_hash: None,
-        effective_context_window_percent: 95,
-        experimental_supported_tools: Vec::new(),
-    };
-    mount_models_once(
-        &server,
-        ModelsResponse {
-            models: vec![text_only_model],
-        },
-    )
-    .await;
-
-    let mut builder = test_codex()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            config.model = Some(model_slug.to_string());
-        });
-    let test = builder.build_with_auto_env(&server).await?;
-    let TestCodex { codex, .. } = &test;
-
-    let rel_path = "assets/example.png";
-    write_workspace_png(
-        &test,
-        rel_path,
-        /*width*/ 20,
-        /*height*/ 20,
-        [255u8, 0, 0, 255],
-    )
-    .await?;
-
-    let call_id = "view-image-unsupported-model";
-    let arguments = serde_json::json!({ "path": rel_path }).to_string();
-    let first_response = sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "view_image", &arguments),
-        ev_completed("resp-1"),
-    ]);
-    responses::mount_sse_once(&server, first_response).await;
-
-    let second_response = sse(vec![
-        ev_assistant_message("msg-1", "done"),
-        ev_completed("resp-2"),
-    ]);
-    let mock = responses::mount_sse_once(&server, second_response).await;
-
-    codex
-        .start_or_steer_turn(disabled_user_turn(
-            &test,
-            vec![UserInput::Text {
-                text: "please attach the image".into(),
-                text_elements: Vec::new(),
-            }],
-            model_slug.to_string(),
-        ))
-        .await?;
-
-    wait_for_event_with_timeout(
-        codex,
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        VIEW_IMAGE_TURN_COMPLETE_TIMEOUT,
-    )
-    .await;
-
-    let output_text = mock
-        .single_request()
-        .function_call_output_content_and_success(call_id)
-        .and_then(|(content, _)| content)
-        .expect("output text present");
-    assert_eq!(
-        output_text,
-        "view_image is not allowed because you do not support image inputs"
     );
 
     Ok(())

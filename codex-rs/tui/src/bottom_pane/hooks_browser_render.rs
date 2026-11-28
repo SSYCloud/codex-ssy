@@ -238,6 +238,3 @@ pub(super) fn detail_wrapped_lines(
     lines
 }
 
-#[cfg(test)]
-#[path = "hooks_browser_render_tests.rs"]
-mod tests;

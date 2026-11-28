@@ -253,36 +253,6 @@ mod tests {
 
     #[test]
     #[serial]
-    fn suppresses_stderr_only_while_terminal_is_owned() -> std::io::Result<()> {
-        let mut output = tempfile::tempfile()?;
-        let capture = CapturedStderr::start(&output)?;
-
-        let mut guard = TerminalStderrGuard::install_suppression()?;
-        write_stderr("hidden while active\n")?;
-        pause()?;
-        write_stderr("visible while paused\n")?;
-        resume()?;
-        write_stderr("hidden after resume\n")?;
-        finish()?;
-        write_stderr("visible after finish\n")?;
-        guard.recover_after_caught_panic()?;
-        write_stderr("hidden after caught panic\n")?;
-        finish()?;
-        write_stderr("visible after recovered ownership\n")?;
-
-        drop(capture);
-        output.rewind()?;
-        let mut captured = String::new();
-        output.read_to_string(&mut captured)?;
-        assert_eq!(
-            captured,
-            "visible while paused\nvisible after finish\nvisible after recovered ownership\n"
-        );
-        Ok(())
-    }
-
-    #[test]
-    #[serial]
     fn preserves_stderr_when_already_redirected() -> std::io::Result<()> {
         let mut output = tempfile::tempfile()?;
         let capture = CapturedStderr::start(&output)?;

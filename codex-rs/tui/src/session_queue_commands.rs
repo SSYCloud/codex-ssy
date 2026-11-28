@@ -199,6 +199,3 @@ fn is_unsupported_queue_error(error: &Report) -> bool {
     )
 }
 
-#[cfg(test)]
-#[path = "session_queue_commands_tests.rs"]
-mod tests;

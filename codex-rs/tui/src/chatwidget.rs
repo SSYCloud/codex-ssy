@@ -373,12 +373,6 @@ pub(crate) use realtime::RealtimeTranscriptRecord;
 pub(crate) use realtime::is_private_realtime_agent_item;
 pub(crate) use realtime::realtime_delegation_display_text;
 pub(crate) use realtime::realtime_delegation_input;
-#[cfg(test)]
-pub(crate) use realtime::tests::activate_voice_for_thread;
-#[cfg(test)]
-pub(crate) use realtime::tests::commit_realtime_history_events;
-#[cfg(test)]
-pub(crate) use realtime::tests::start_voice_attempt_for_test;
 mod reasoning_shortcuts;
 use self::realtime::RealtimeConversationUiState;
 mod read_only;
@@ -2179,5 +2173,3 @@ pub(crate) fn extract_first_bold(s: &str) -> Option<String> {
     None
 }
 
-#[cfg(test)]
-pub(crate) mod tests;

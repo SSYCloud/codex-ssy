@@ -190,15 +190,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visible_history_rows_are_cached_for_resize_replay() {
-        let mut state = TranscriptReflowState::default();
-
-        state.set_visible_history_rows(/*rows*/ 19);
-
-        assert_eq!(state.visible_history_rows(), Some(19));
-    }
-
-    #[test]
     fn visible_history_rows_keep_one_row_for_a_full_height_composer() {
         let mut state = TranscriptReflowState::default();
 

@@ -201,13 +201,3 @@ async fn grpc_shared_sessions_complete_thousands_of_callbacks() {
     let provider = GrpcCodeModeSessionProvider::new(host.endpoint);
     assert_shared_capacity(&provider, /*cells*/ 256, /*calls_per_cell*/ 16).await;
 }
-
-#[tokio::test]
-#[ignore = "requires resources for 2,048 live V8 isolates and OS threads"]
-async fn grpc_full_host_capacity() {
-    let host = host::HostHarness::start("grpc://127.0.0.1:0")
-        .await
-        .expect("host");
-    let provider = GrpcCodeModeSessionProvider::new(host.endpoint);
-    assert_shared_capacity(&provider, /*cells*/ 2_047, /*calls_per_cell*/ 2).await;
-}

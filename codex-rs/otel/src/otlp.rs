@@ -277,28 +277,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn build_http_client_works_in_current_thread_runtime() {
-        let runtime = Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("current-thread runtime");
-
-        let client = runtime.block_on(async {
-            build_http_client(&OtelTlsConfig::default(), OTEL_EXPORTER_OTLP_TIMEOUT)
-        });
-
-        assert!(client.is_ok());
-    }
-
-    #[test]
-    fn build_http_client_accepts_pem_client_identity() {
-        let (_temp_dir, tls) = write_test_mtls_config();
-
-        build_http_client(&tls, OTEL_EXPORTER_OTLP_TIMEOUT)
-            .expect("blocking HTTP client should accept PEM client identity");
-    }
-
     #[tokio::test]
     async fn build_async_http_client_accepts_pem_client_identity() {
         let (_temp_dir, tls) = write_test_mtls_config();

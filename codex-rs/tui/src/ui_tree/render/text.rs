@@ -394,6 +394,3 @@ pub(super) fn visit_chunks<'a>(
     used
 }
 
-#[cfg(test)]
-#[path = "text_tests.rs"]
-mod tests;

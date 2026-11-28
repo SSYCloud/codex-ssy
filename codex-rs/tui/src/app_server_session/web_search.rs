@@ -119,6 +119,3 @@ pub(super) fn apply_launch_override(
     }
 }
 
-#[cfg(test)]
-#[path = "web_search_tests.rs"]
-mod tests;

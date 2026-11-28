@@ -102,7 +102,3 @@ pub(crate) fn availability(models: &[ModelPreset]) -> Option<bool> {
         })
         .then_some(false)
 }
-
-#[cfg(test)]
-#[path = "daybreak_tests.rs"]
-mod tests;

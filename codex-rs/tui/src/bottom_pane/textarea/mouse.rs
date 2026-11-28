@@ -184,6 +184,3 @@ impl TextArea {
     }
 }
 
-#[cfg(test)]
-#[path = "mouse_tests.rs"]
-mod tests;

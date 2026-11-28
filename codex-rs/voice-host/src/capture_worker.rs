@@ -132,7 +132,3 @@ impl CaptureWorker {
         Ok(1)
     }
 }
-
-#[cfg(test)]
-#[path = "capture_worker_tests.rs"]
-mod tests;

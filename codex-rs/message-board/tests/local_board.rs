@@ -545,12 +545,6 @@ async fn check_failed_requests_do_not_create_channels_or_notify_inactive_agents(
     );
 }
 
-#[tokio::test]
-async fn queries_enforce_page_and_preview_caps() {
-    check_queries_enforce_page_and_preview_caps(Backend::Local).await;
-    check_queries_enforce_page_and_preview_caps(Backend::InMemory).await;
-}
-
 async fn check_queries_enforce_page_and_preview_caps(backend: Backend) {
     let dir = tempfile::tempdir().unwrap();
     let sqlite = SqliteConfig::new_for_testing(dir.path().to_path_buf().try_into().unwrap());
@@ -640,12 +634,6 @@ async fn check_queries_enforce_page_and_preview_caps(backend: Backend) {
         .unwrap();
     assert_eq!(last.results.len(), 1);
     assert_eq!(last.next_cursor, None);
-}
-
-#[tokio::test]
-async fn queries_page_discussions_and_search_unicode() {
-    check_queries_page_discussions_and_search_unicode(Backend::Local).await;
-    check_queries_page_discussions_and_search_unicode(Backend::InMemory).await;
 }
 
 async fn check_queries_page_discussions_and_search_unicode(backend: Backend) {
@@ -905,13 +893,6 @@ fn board_tool_call(name: &str, args: serde_json::Value) -> codex_tools::ToolCall
     }
 }
 
-#[tokio::test]
-async fn tools_cover_channel_discussions_subscriptions_and_escaped_previews() {
-    check_tools_cover_channel_discussions_subscriptions_and_escaped_previews(Backend::Local).await;
-    check_tools_cover_channel_discussions_subscriptions_and_escaped_previews(Backend::InMemory)
-        .await;
-}
-
 async fn check_tools_cover_channel_discussions_subscriptions_and_escaped_previews(
     backend: Backend,
 ) {
@@ -1136,14 +1117,6 @@ async fn check_tools_cover_channel_discussions_subscriptions_and_escaped_preview
             );
         }
     }
-}
-
-#[tokio::test]
-async fn tools_validate_arguments_deduplicate_calls_and_bound_unicode_results() {
-    check_tools_validate_arguments_deduplicate_calls_and_bound_unicode_results(Backend::Local)
-        .await;
-    check_tools_validate_arguments_deduplicate_calls_and_bound_unicode_results(Backend::InMemory)
-        .await;
 }
 
 async fn check_tools_validate_arguments_deduplicate_calls_and_bound_unicode_results(

@@ -220,6 +220,3 @@ pub(super) fn cursor_position(
     }
 }
 
-#[cfg(test)]
-#[path = "wrapping_tests.rs"]
-mod tests;

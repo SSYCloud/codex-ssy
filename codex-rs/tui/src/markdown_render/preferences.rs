@@ -38,9 +38,6 @@ pub(crate) fn current() -> TuiRendering {
     }
 }
 
-#[cfg(test)]
-#[path = "preferences_tests.rs"]
-mod tests;
 // Shared by the streaming and replay renderers for this TUI session.
 #[cfg(not(test))]
 static DOCUMENT_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

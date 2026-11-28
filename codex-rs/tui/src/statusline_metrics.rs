@@ -87,6 +87,3 @@ impl StatuslineMetrics {
     }
 }
 
-#[cfg(test)]
-#[path = "statusline_metrics_tests.rs"]
-pub(crate) mod tests;

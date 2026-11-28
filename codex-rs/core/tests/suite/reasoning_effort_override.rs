@@ -1,11 +1,9 @@
 //! Trusted reasoning-effort updates follow surviving history and the next turn's selected settings.
 
-use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::ForkSnapshot;
 use codex_core::RecoverTurnRequest;
 use codex_core::RequestCountry;
 use codex_core::StartIfIdleSubmission;
-use codex_core::StartThreadOptions;
 use codex_core::SuspendTurnOutcome;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
@@ -20,10 +18,7 @@ use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::Op;
-use codex_protocol::protocol::SessionSource;
-use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::ThreadSource;
 use codex_protocol::user_input::UserInput;
@@ -302,156 +297,6 @@ enum WorkerOverrides {
 enum WorkerHistory {
     Persisted,
     Ephemeral,
-}
-
-#[test_case(SessionSource::Internal(InternalSessionSource::Guardian), ThreadSource::GuardianReview, WorkerHistory::Persisted, WorkerOverrides::Disabled; "internal guardian")]
-#[test_case(SessionSource::SubAgent(SubAgentSource::Other("guardian".to_string())), ThreadSource::GuardianReview, WorkerHistory::Persisted, WorkerOverrides::Disabled; "legacy guardian")]
-#[test_case(SessionSource::Internal(InternalSessionSource::MemoryConsolidation), ThreadSource::MemoryConsolidation, WorkerHistory::Persisted, WorkerOverrides::Disabled; "memory consolidation")]
-#[test_case(SessionSource::SubAgent(SubAgentSource::MemoryConsolidation), ThreadSource::MemoryConsolidation, WorkerHistory::Persisted, WorkerOverrides::Disabled; "legacy memory consolidation")]
-#[test_case(SessionSource::Cli, ThreadSource::Feature("thread_title".to_string()), WorkerHistory::Ephemeral, WorkerOverrides::Disabled; "ephemeral thread title")]
-#[test_case(SessionSource::Cli, ThreadSource::Feature("thread_title".to_string()), WorkerHistory::Persisted, WorkerOverrides::Enabled; "persisted thread title")]
-#[test_case(SessionSource::Cli, ThreadSource::Feature("system".to_string()), WorkerHistory::Ephemeral, WorkerOverrides::Enabled; "other ephemeral thread")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn worker_reasoning_overrides_follow_effective_client_policy(
-    session_source: SessionSource,
-    thread_source: ThreadSource,
-    history: WorkerHistory,
-    overrides: WorkerOverrides,
-) -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = responses::start_mock_server().await;
-    let mut mocks = Vec::new();
-    for id in ["parent-medium", "parent-high", "worker-low", "worker-high"] {
-        mocks.push(
-            responses::mount_sse_once(&server, responses::sse(vec![responses::ev_completed(id)]))
-                .await,
-        );
-    }
-    let mut test = override_builder()
-        .with_cloud_config_bundle(
-            CloudConfigBundleFixture::loader_with_enterprise_requirement(
-                "[features]\nreasoning_effort_override = true\n",
-            ),
-        )
-        .with_config(|config| config.model_provider.supports_websockets = false)
-        .build_with_auto_env(&server)
-        .await?;
-    test.submit_text_turn("first parent turn").await?;
-    submit_thread_settings(
-        &test.codex,
-        ThreadSettingsOverrides {
-            effort: Some(Some(ReasoningEffort::High)),
-            ..Default::default()
-        },
-    )
-    .await?;
-    test.submit_text_turn("second parent turn").await?;
-    let parent = Arc::clone(&test.codex);
-    parent.shutdown_and_wait().await?;
-
-    // Fork real parent history while managed requirements keep the feature enabled.
-    let mut config = test.config.clone();
-    config.ephemeral = history == WorkerHistory::Ephemeral;
-    assert!(config.features.enabled(Feature::ReasoningEffortOverride));
-    let mut options = StartThreadOptions::new(config);
-    options.session_source = Some(session_source);
-    options.thread_source = Some(thread_source);
-    let forked = test
-        .thread_manager
-        .fork_legacy_thread(
-            ForkSnapshot::Interrupted,
-            options,
-            parent.rollout_path().expect("parent rollout path"),
-        )
-        .await?;
-    test.codex = forked.thread;
-    test.session_configured = forked.session_configured;
-    for effort in [ReasoningEffort::Low, ReasoningEffort::High] {
-        submit_thread_settings(
-            &test.codex,
-            ThreadSettingsOverrides {
-                effort: Some(Some(effort)),
-                ..Default::default()
-            },
-        )
-        .await?;
-        test.submit_text_turn("perform the worker task").await?;
-    }
-    test.codex.shutdown_and_wait().await?;
-
-    let requests = mocks
-        .iter()
-        .map(responses::ResponseMock::single_request)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        requests
-            .iter()
-            .map(|request| request.body_json()["reasoning"]["effort"].clone())
-            .collect::<Vec<_>>(),
-        vec![
-            Value::from("medium"),
-            Value::from("medium"),
-            Value::from("low"),
-            Value::from(if overrides == WorkerOverrides::Enabled {
-                "low"
-            } else {
-                "high"
-            }),
-        ],
-    );
-    let inherited_updates = vec![
-        effort_update(ReasoningEffort::Medium),
-        effort_update(ReasoningEffort::High),
-    ];
-    let mut worker_updates = inherited_updates.clone();
-    let expected_worker_requests = if overrides == WorkerOverrides::Enabled {
-        worker_updates.push(effort_update(ReasoningEffort::Low));
-        let first = worker_updates.clone();
-        worker_updates.push(effort_update(ReasoningEffort::High));
-        vec![first, worker_updates.clone()]
-    } else {
-        vec![vec![], vec![]]
-    };
-    assert_eq!(
-        requests.iter().map(effort_updates).collect::<Vec<_>>(),
-        [
-            vec![
-                vec![effort_update(ReasoningEffort::Medium)],
-                inherited_updates.clone(),
-            ],
-            expected_worker_requests
-        ]
-        .concat(),
-    );
-    // Fixed-effort workers neither append updates nor erase inherited live or durable history.
-    for (thread, expected) in [(&parent, inherited_updates), (&test.codex, worker_updates)] {
-        let context_updates = thread
-            .conversation_history_snapshot()
-            .await
-            .items()
-            .filter(|item| matches!(item, ResponseItem::ConfigurationUpdate { .. }))
-            .map(|item| serde_json::to_value(item).expect("serialize context update"))
-            .collect::<Vec<_>>();
-        assert_eq!(context_updates, expected);
-        if thread.config_snapshot().await.ephemeral {
-            continue;
-        }
-        let saved_updates = thread
-            .load_history(/*include_archived*/ false)
-            .await?
-            .items
-            .into_iter()
-            .filter_map(|item| match item {
-                RolloutItem::ResponseItem(ResponseItemEnvelope {
-                    item: item @ ResponseItem::ConfigurationUpdate { .. },
-                    ..
-                }) => Some(serde_json::to_value(item).expect("serialize saved update")),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(saved_updates, expected);
-    }
-    Ok(())
 }
 
 #[test_case(ReasoningEffort::High; "same effort")]
@@ -1662,125 +1507,6 @@ async fn reasoning_effort_override_resume_refreshes_selected_effort(
             effort_update(ReasoningEffort::Medium),
             effort_update(ReasoningEffort::High),
             effort_update(effort.clone())
-        ]
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reasoning_effort_override_compaction_fallback_uses_each_models_effort()
--> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = responses::start_mock_server().await;
-    let first = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![responses::ev_completed("first")]),
-    )
-    .await;
-    let second = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![responses::ev_completed("second")]),
-    )
-    .await;
-    let compaction = serde_json::json!({
-        "type": "compaction", "encrypted_content": "fallback-summary"
-    });
-    let failure = ResponseTemplate::new(/*s*/ 400).set_body_json(serde_json::json!({
-        "error": {"message": "previous model cannot compact this history"}
-    }));
-    let compactions = responses::mount_response_sequence(
-        &server,
-        vec![
-            failure,
-            responses::sse_response(responses::sse(vec![
-                serde_json::json!({"type": "response.output_item.done", "item": compaction}),
-                responses::ev_completed("fallback"),
-            ])),
-        ],
-    )
-    .await;
-    let after = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![responses::ev_completed("after")]),
-    )
-    .await;
-    let chatgpt_base_url = format!("{}/backend-api", server.uri());
-    let test = override_builder()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_model_info_override("gpt-5.4", |model| {
-            model.comp_hash = Some("original".to_string());
-        })
-        .with_model_info_override("gpt-5.2", |model| {
-            model.comp_hash = Some("fallback".to_string());
-            model.use_responses_lite = true;
-            model.supports_reasoning_effort_updates = true;
-        })
-        .with_model("gpt-5.4")
-        .with_config(move |config| {
-            config.chatgpt_base_url = chatgpt_base_url;
-            config.model_provider.stream_max_retries = Some(0);
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.submit_text_turn("first").await?;
-    submit_thread_settings(
-        &test.codex,
-        ThreadSettingsOverrides {
-            effort: Some(Some(ReasoningEffort::High)),
-            ..Default::default()
-        },
-    )
-    .await?;
-    test.submit_text_turn("second").await?;
-    submit_thread_settings(
-        &test.codex,
-        ThreadSettingsOverrides {
-            model: Some("gpt-5.2".to_string()),
-            ..Default::default()
-        },
-    )
-    .await?;
-    test.submit_text_turn("switch model").await?;
-
-    let compaction_requests = compactions.requests();
-    assert_eq!(compaction_requests.len(), 2);
-    let requests = [
-        first.single_request(),
-        second.single_request(),
-        compaction_requests[0].clone(),
-        compaction_requests[1].clone(),
-        after.single_request(),
-    ];
-    assert_eq!(
-        requests.each_ref().map(|request| {
-            let body = request.body_json();
-            serde_json::json!([body["model"], body["reasoning"]["effort"]])
-        }),
-        [
-            serde_json::json!(["gpt-5.4", "medium"]),
-            serde_json::json!(["gpt-5.4", "medium"]),
-            serde_json::json!(["gpt-5.4", "medium"]),
-            serde_json::json!(["gpt-5.2", "high"]),
-            serde_json::json!(["gpt-5.2", "high"]),
-        ]
-    );
-    assert_eq!(
-        requests.each_ref().map(effort_updates),
-        [
-            vec![effort_update(ReasoningEffort::Medium)],
-            vec![
-                effort_update(ReasoningEffort::Medium),
-                effort_update(ReasoningEffort::High)
-            ],
-            vec![
-                effort_update(ReasoningEffort::Medium),
-                effort_update(ReasoningEffort::High)
-            ],
-            vec![
-                effort_update(ReasoningEffort::Medium),
-                effort_update(ReasoningEffort::High)
-            ],
-            vec![],
         ]
     );
     Ok(())

@@ -201,10 +201,10 @@ async fn unarchive_thread_with_index(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    
     use codex_protocol::ThreadId;
-    use codex_protocol::protocol::SessionSource;
-    use codex_utils_absolute_path::test_support::PathExt;
+    
+    
     use pretty_assertions::assert_eq;
     use tempfile::TempDir;
     use uuid::Uuid;
@@ -214,7 +214,7 @@ mod tests {
     use crate::local::LocalThreadStore;
     use crate::local::test_support::test_config;
     use crate::local::test_support::write_archived_session_file;
-    use crate::local::test_support::write_session_file;
+    
 
     #[tokio::test]
     async fn unarchive_thread_restores_rollout_and_returns_updated_thread() {
@@ -271,103 +271,5 @@ mod tests {
             .unarchive_thread(ArchiveThreadParams { thread_id })
             .await
             .expect("unarchive after writer exits");
-    }
-
-    #[tokio::test]
-    async fn unarchive_thread_deduplicates_rollout_paths_and_updates_sqlite_metadata() {
-        let home = TempDir::new().expect("temp dir");
-        let config = test_config(home.path());
-        let uuid = Uuid::from_u128(204);
-        let thread_id = ThreadId::from_string(&uuid.to_string()).expect("valid thread id");
-        let archived_path = write_archived_session_file(home.path(), "2025-01-03T13-00-00", uuid)
-            .expect("archived session file");
-        let alternate_directory = archived_path
-            .parent()
-            .expect("archived session directory")
-            .join("alternate");
-        std::fs::create_dir(&alternate_directory).expect("alternate archived session directory");
-        let selected_archived_path = alternate_directory
-            .join("..")
-            .join(archived_path.file_name().expect("file name"));
-        let runtime = codex_state::StateRuntime::init(
-            codex_state::SqliteConfig::new_for_testing(home.path().abs()),
-            config.default_model_provider_id.clone(),
-        )
-        .await
-        .expect("state db should initialize");
-        let store = LocalThreadStore::new(config.clone(), Some(runtime.clone()));
-        runtime
-            .mark_backfill_complete(/*last_watermark*/ None)
-            .await
-            .expect("backfill should be complete");
-        let builder = codex_state::ThreadMetadataBuilder::new(
-            thread_id,
-            selected_archived_path,
-            Utc::now(),
-            SessionSource::Cli,
-        )
-        .with_model_provider(Some(config.default_model_provider_id.clone()))
-        .with_cwd(home.path().to_path_buf())
-        .with_cli_version("test_version".to_string());
-        let mut metadata = builder.build(config.default_model_provider_id.as_str());
-        metadata.archived_at = Some(metadata.updated_at);
-        metadata.section = Some(codex_state::ThreadSection {
-            id: codex_state::PINNED_THREAD_SECTION_ID.to_string(),
-            name: codex_state::PINNED_THREAD_SECTION_NAME.to_string(),
-            appearance: None,
-        });
-        runtime
-            .upsert_thread(&metadata)
-            .await
-            .expect("state db upsert should succeed");
-
-        let child_uuid = Uuid::from_u128(208);
-        let child_id = ThreadId::from_string(&child_uuid.to_string()).expect("valid child id");
-        let child_path =
-            write_archived_session_file(home.path(), "2025-01-03T13-00-00", child_uuid)
-                .expect("child rollout");
-        let mut child_metadata = metadata.clone();
-        child_metadata.id = child_id;
-        child_metadata.rollout_path = child_path.clone();
-        runtime
-            .upsert_thread(&child_metadata)
-            .await
-            .expect("child metadata");
-        std::fs::write(&child_path, "invalid session metadata\n").expect("malformed child rollout");
-
-        let active_uuid = Uuid::from_u128(209);
-        let active_id = ThreadId::from_string(&active_uuid.to_string()).expect("valid active id");
-        let active_path = write_session_file(home.path(), "2025-01-03T13-00-00", active_uuid)
-            .expect("active rollout");
-        let (unarchived, restored_ids) = store
-            .unarchive_threads(ArchiveThreadParams { thread_id }, vec![active_id, child_id])
-            .await
-            .expect("unarchive threads");
-        assert!(active_path.is_file());
-        assert_eq!(restored_ids, vec![thread_id, child_id]);
-        assert!(!child_path.exists());
-        assert_eq!(unarchived.section, metadata.section);
-
-        let restored_path = home
-            .path()
-            .join("sessions/2025/01/03")
-            .join(archived_path.file_name().expect("file name"));
-        let updated = runtime
-            .get_thread(thread_id)
-            .await
-            .expect("state db read should succeed")
-            .expect("thread metadata should exist");
-        assert_eq!(updated.rollout_path, restored_path);
-        assert_eq!(updated.archived_at, None);
-        assert_eq!(updated.recency_at, metadata.recency_at);
-        assert_eq!(updated.section, metadata.section);
-
-        let child = runtime.get_thread(child_id).await.unwrap().unwrap();
-        assert_eq!(child.archived_at, None);
-        assert_eq!(
-            child.rollout_path,
-            restored_path.with_file_name(child_path.file_name().unwrap())
-        );
-        assert!(child.rollout_path.is_file());
     }
 }

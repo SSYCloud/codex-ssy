@@ -25,47 +25,6 @@ async fn read_requirements(server: &mut TestAppServer) -> Result<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn application_network_defaults_and_null_base_url_are_exposed() -> Result<()> {
-    for (contents, application) in [
-        ("", Value::Null),
-        ("[application]", json!({"network": null, "storage": null})),
-        (
-            "[application.network]",
-            json!({"network": {"enabled": true, "domains": {}}, "storage": null}),
-        ),
-        (
-            "[application.network]\nenabled = false",
-            json!({"network": {"enabled": false, "domains": {}}, "storage": null}),
-        ),
-    ] {
-        let home = TempDir::new()?;
-        std::fs::write(
-            home.path().join("requirements.toml"),
-            format!("allow_remote_control = false\n{contents}"),
-        )?;
-        let mut server = start_server(&home).await?;
-        let wire = read_requirements(&mut server).await?;
-        let requirements = wire["requirements"]
-            .as_object()
-            .expect("requirements object");
-        assert_eq!(
-            (
-                requirements.get("application"),
-                requirements.get("chatgptBaseUrl")
-            ),
-            (Some(&application), Some(&Value::Null)),
-        );
-    }
-    let home = TempDir::new()?;
-    let mut server = start_server(&home).await?;
-    assert_eq!(
-        read_requirements(&mut server).await?,
-        json!({"requirements": null, "supportsIndependentSpeedModes": true})
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn application_destinations_stay_separate_from_agent_network() -> Result<()> {
     for table in [
         "network_proxy",

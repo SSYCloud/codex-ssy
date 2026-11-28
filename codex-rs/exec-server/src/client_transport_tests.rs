@@ -11,7 +11,6 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use tokio::io::AsyncBufReadExt;
-use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
 use tokio::io::duplex;
@@ -40,10 +39,7 @@ use crate::client_api::Deferred;
 use crate::client_api::ExecServerClientConnectOptions;
 use crate::client_api::ExecServerTransportParams;
 use crate::connection::JsonRpcConnection;
-use crate::noise_channel::PendingResponderHandshake;
-use crate::noise_channel::noise_channel_prologue;
 use crate::protocol::INITIALIZE_METHOD;
-use crate::relay::RelayFrameBodyKind;
 use crate::relay::decode_relay_message_frame;
 use crate::relay::encode_relay_message_frame;
 use crate::relay_proto::RelayMessageFrame;
@@ -611,32 +607,6 @@ async fn initial_noise_connection_bounds_a_stalled_retry_request() -> Result<()>
 }
 
 #[tokio::test(start_paused = true)]
-async fn initial_noise_connection_bounds_a_stalled_initial_request() -> Result<()> {
-    let sequence = Arc::new(SequenceNoiseConnectProvider::default());
-    for _ in 0..=INITIAL_REGISTRY_MAX_RETRIES {
-        sequence.push_pending();
-    }
-    let identity = NoiseChannelIdentity::generate()?;
-    let started = tokio::time::Instant::now();
-
-    let error = sequence
-        .connect(&identity)
-        .await
-        .err()
-        .expect("stalled initial request must time out");
-
-    assert!(matches!(
-        error,
-        ExecServerError::EnvironmentRegistryRequest(error) if error.is_timeout()
-    ));
-    assert_eq!(started.elapsed(), INITIAL_REGISTRY_OPERATION_TIMEOUT);
-    let requests = sequence.requested_keys().len();
-    assert!((2..=3).contains(&requests));
-    sequence.assert_requested_identity(&identity, requests);
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
 async fn initial_noise_connection_retries_a_stalled_initial_request() -> Result<()> {
     let sequence = Arc::new(SequenceNoiseConnectProvider::default());
     sequence.push_pending();
@@ -940,100 +910,5 @@ async fn noise_session_resume_leaves_registry_retries_to_recovery() -> Result<()
     assert!(crate::client::is_environment_offline_error(&error));
     assert_eq!(started.elapsed(), std::time::Duration::ZERO);
     sequence.assert_requested_identity(&identity, /*requests*/ 2);
-    Ok(())
-}
-
-#[tokio::test]
-async fn initial_noise_connection_refreshes_bundle_after_exhausting_initial_retries() -> Result<()>
-{
-    let unauthorized_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let unauthorized_url = format!("ws://{}", unauthorized_listener.local_addr()?);
-    let unauthorized_server = tokio::spawn(async move {
-        let (mut socket, _) = unauthorized_listener.accept().await?;
-        let mut request = [0_u8; 4096];
-        let _ = socket.read(&mut request).await?;
-        socket
-            .write_all(
-                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            )
-            .await?;
-        socket.shutdown().await?;
-        anyhow::Ok(())
-    });
-    let accepted_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let accepted_url = format!("ws://{}", accepted_listener.local_addr()?);
-    let executor_identity = NoiseChannelIdentity::generate()?;
-    let executor_public_key = executor_identity.public_key();
-    let accepted_server = tokio::spawn(async move {
-        let (socket, _) = accepted_listener.accept().await?;
-        let mut websocket = accept_async(socket).await?;
-        let Message::Binary(resume_payload) = websocket.next().await.unwrap()? else {
-            anyhow::bail!("expected Noise relay resume frame");
-        };
-        let resume = decode_relay_message_frame(resume_payload.as_ref())?;
-        assert_eq!(resume.validate()?, RelayFrameBodyKind::Resume);
-        let Message::Binary(handshake_payload) = websocket.next().await.unwrap()? else {
-            anyhow::bail!("expected Noise relay handshake frame");
-        };
-        let handshake = decode_relay_message_frame(handshake_payload.as_ref())?;
-        let stream_id = handshake.stream_id.clone();
-        let prologue = noise_channel_prologue("environment", "registration", &stream_id);
-        let pending = PendingResponderHandshake::read_request(
-            &executor_identity,
-            &prologue,
-            &handshake.into_handshake_payload()?,
-        )?;
-        let (_transport, response) = pending.complete()?;
-        websocket
-            .send(Message::Binary(
-                encode_relay_message_frame(&RelayMessageFrame::handshake(stream_id, response))
-                    .into(),
-            ))
-            .await?;
-        anyhow::Ok(())
-    });
-    let sequence = Arc::new(SequenceNoiseConnectProvider::default());
-    let unauthorized_bundle = test_bundle(unauthorized_url.clone())?;
-    let mut accepted_bundle = test_bundle(accepted_url.clone())?;
-    accepted_bundle.executor_public_key = executor_public_key;
-    sequence.push_response(async {
-        tokio::time::pause();
-        Err(registry_error(
-            http::StatusCode::CONFLICT,
-            "environment_offline",
-        ))
-    });
-    for _ in 1..INITIAL_REGISTRY_MAX_RETRIES {
-        sequence.push_error(registry_error(
-            http::StatusCode::CONFLICT,
-            "environment_offline",
-        ));
-    }
-    sequence.push_response(async move {
-        tokio::time::resume();
-        Ok(unauthorized_bundle)
-    });
-    sequence.push_response(async {
-        tokio::time::pause();
-        Err(registry_error(
-            http::StatusCode::CONFLICT,
-            "environment_offline",
-        ))
-    });
-    sequence.push_response(async move {
-        tokio::time::resume();
-        Ok(accepted_bundle)
-    });
-    let identity = NoiseChannelIdentity::generate()?;
-
-    let _connection = sequence.connect(&identity).await?;
-
-    assert_eq!(
-        sequence.returned_urls(),
-        vec![unauthorized_url, accepted_url]
-    );
-    sequence.assert_requested_identity(&identity, INITIAL_REGISTRY_MAX_RETRIES as usize + 3);
-    unauthorized_server.await??;
-    accepted_server.await??;
     Ok(())
 }

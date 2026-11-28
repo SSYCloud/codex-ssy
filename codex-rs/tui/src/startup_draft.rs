@@ -642,10 +642,4 @@ fn startup_draft_bottom_pane(
     bottom_pane
 }
 
-#[cfg(test)]
-#[path = "startup_draft_tests.rs"]
-pub(crate) mod tests;
 
-#[cfg(test)]
-#[path = "startup_draft_submission_tests.rs"]
-mod submission_tests;

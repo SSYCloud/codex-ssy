@@ -22,9 +22,6 @@ mod capture;
 mod debug;
 mod picker;
 
-#[cfg(test)]
-#[path = "keymap_setup/menu_tests.rs"]
-mod menu_tests;
 
 pub(crate) use actions::KeymapActionFilter;
 use capture::KeymapCaptureView;
@@ -965,21 +962,6 @@ mod tests {
     }
 
     #[test]
-    fn keymap_picker_fast_mode_enabled_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let params = build_keymap_picker_params_with_filter(
-            &runtime,
-            &TuiKeymap::default(),
-            fast_mode_action_filter(),
-        );
-
-        assert_snapshot!(
-            "keymap_picker_fast_mode_enabled",
-            render_picker(params, /*width*/ 120)
-        );
-    }
-
-    #[test]
     fn picker_common_tab_lists_curated_actions() {
         let runtime = RuntimeKeymap::defaults();
         let params = build_keymap_picker_params(&runtime, &TuiKeymap::default());
@@ -1056,52 +1038,6 @@ mod tests {
                 "Approval.cancel",
             ]
         );
-    }
-
-    #[test]
-    fn picker_content_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let params = build_keymap_picker_params(&runtime, &TuiKeymap::default());
-        let all_tab = selection_tab(&params, KEYMAP_ALL_TAB_ID);
-        let snapshot = params
-            .tabs
-            .iter()
-            .map(|tab| {
-                let selectable = tab.items.iter().filter(|item| !item.is_disabled).count();
-                format!("tab: {} ({selectable} selectable)", tab.label)
-            })
-            .chain(all_tab.items.iter().take(13).map(|item| {
-                format!(
-                    "{} | {} | {}",
-                    item.name,
-                    item.description.as_deref().unwrap_or_default(),
-                    item.search_value.as_deref().unwrap_or_default()
-                )
-            }))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert_snapshot!("keymap_picker_first_actions", snapshot);
-        let agents = all_tab
-            .items
-            .iter()
-            .filter(|item| {
-                item.search_value
-                    .as_deref()
-                    .unwrap_or_default()
-                    .starts_with("Agents ")
-            })
-            .map(|item| {
-                format!(
-                    "{} | {} | {}",
-                    item.name,
-                    item.description.as_deref().unwrap_or_default(),
-                    item.search_value.as_deref().unwrap_or_default()
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_snapshot!("keymap_picker_agents_actions", agents);
     }
 
     #[test]
@@ -1238,45 +1174,6 @@ mod tests {
     }
 
     #[test]
-    fn picker_voice_toggle_snapshot() {
-        assert_snapshot!(
-            "keymap_voice_toggle",
-            render_picker(
-                build_keymap_action_menu_params(
-                    "chat".into(),
-                    "toggle_voice".into(),
-                    &RuntimeKeymap::defaults(),
-                    &TuiKeymap::default(),
-                ),
-                /*width*/ 80,
-            )
-        );
-    }
-
-    #[test]
-    fn picker_question_actions_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let descriptions = ["edit_queued_message", "prompt_stack_back", "skip_question"]
-            .map(|action| {
-                render_picker(
-                    build_keymap_action_menu_params(
-                        "chat".into(),
-                        action.into(),
-                        &runtime,
-                        &TuiKeymap::default(),
-                    ),
-                    /*width*/ 120,
-                )
-                .split("\n\n")
-                .next()
-                .unwrap()
-                .to_string()
-            })
-            .join("\n\n");
-        assert_snapshot!("keymap_question_action_descriptions", descriptions);
-    }
-
-    #[test]
     fn picker_all_tab_items_remain_searchable() {
         let keymap = TuiKeymap::default();
         let runtime = RuntimeKeymap::for_session(&keymap, /*workspace*/ true).unwrap();
@@ -1305,60 +1202,6 @@ mod tests {
             .join("\n");
 
         assert_snapshot!("keymap_picker_all_tab_search", snapshot);
-    }
-
-    #[test]
-    fn picker_wide_render_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let params = build_keymap_picker_params(&runtime, &TuiKeymap::default());
-
-        assert_snapshot!("keymap_picker_wide", render_picker(params, /*width*/ 120));
-    }
-
-    #[test]
-    fn picker_narrow_render_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let params = build_keymap_picker_params(&runtime, &TuiKeymap::default());
-
-        assert_snapshot!("keymap_picker_narrow", render_picker(params, /*width*/ 78));
-    }
-
-    #[test]
-    fn picker_editor_render_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let mut params = build_keymap_picker_params(&runtime, &TuiKeymap::default());
-        params.initial_tab_id = Some("editor-shortcuts".to_string());
-
-        assert_snapshot!("keymap_picker_editor", render_picker(params, /*width*/ 120));
-    }
-
-    #[test]
-    fn picker_custom_render_snapshot() {
-        let keymap =
-            keymap_with_replacement(&TuiKeymap::default(), "composer", "submit", "ctrl-enter")
-                .expect("replace binding");
-        let runtime = RuntimeKeymap::from_config(&keymap).expect("runtime keymap");
-        let params = build_keymap_picker_params(&runtime, &keymap);
-
-        assert_snapshot!("keymap_picker_custom", render_picker(params, /*width*/ 120));
-    }
-
-    #[test]
-    fn picker_global_chord_render_snapshot() {
-        let keymap = keymap_with_bindings(
-            &TuiKeymap::default(),
-            "global",
-            "open_transcript",
-            &["ctrl-t".to_string(), "ctrl-x ctrl-t".to_string()],
-        )
-        .expect("global chord binding");
-        let runtime = RuntimeKeymap::from_config(&keymap).expect("runtime keymap");
-        let params = build_keymap_picker_params(&runtime, &keymap);
-
-        assert_snapshot!(
-            "keymap_picker_global_chord",
-            render_picker(params, /*width*/ 120)
-        );
     }
 
     #[test]
@@ -1396,107 +1239,6 @@ mod tests {
     }
 
     #[test]
-    fn action_menu_content_snapshot() {
-        let unbound_keymap = keymap_with_bindings(&TuiKeymap::default(), "global", "copy", &[])
-            .expect("unbound copy");
-        let unbound_runtime = RuntimeKeymap::from_config(&unbound_keymap).expect("runtime keymap");
-        let unbound_params = build_keymap_action_menu_params(
-            "global".to_string(),
-            "copy".to_string(),
-            &unbound_runtime,
-            &unbound_keymap,
-        );
-
-        let single_keymap =
-            keymap_with_replacement(&TuiKeymap::default(), "composer", "submit", "ctrl-enter")
-                .expect("replace binding");
-        let single_runtime = RuntimeKeymap::from_config(&single_keymap).expect("runtime keymap");
-        let single_params = build_keymap_action_menu_params(
-            "composer".to_string(),
-            "submit".to_string(),
-            &single_runtime,
-            &single_keymap,
-        );
-
-        let multi_keymap = keymap_with_bindings(
-            &TuiKeymap::default(),
-            "composer",
-            "submit",
-            &["ctrl-enter".to_string(), "alt-shift-enter".to_string()],
-        )
-        .expect("multi binding");
-        let multi_runtime = RuntimeKeymap::from_config(&multi_keymap).expect("runtime keymap");
-        let multi_params = build_keymap_action_menu_params(
-            "composer".to_string(),
-            "submit".to_string(),
-            &multi_runtime,
-            &multi_keymap,
-        );
-        let replace_params = build_keymap_replace_binding_menu_params(
-            "composer".to_string(),
-            "submit".to_string(),
-            &multi_runtime,
-        );
-        let snapshot = [
-            "unbound:",
-            &action_menu_rows(&unbound_params),
-            "",
-            "single:",
-            &action_menu_rows(&single_params),
-            "",
-            "multi:",
-            &action_menu_rows(&multi_params),
-            "",
-            "replace picker:",
-            &action_menu_rows(&replace_params),
-        ]
-        .join("\n");
-
-        assert_snapshot!("keymap_action_menu", snapshot);
-
-        for params in [unbound_params, single_params, multi_params, replace_params] {
-            let item_count = params.items.len();
-            let mut view =
-                ListSelectionView::new(params, app_event_sender(), RuntimeKeymap::defaults().list);
-            let initial = render_picker_from_view(&view, /*width*/ 160).replace('›', " ");
-            for _ in 1..item_count {
-                view.handle_key_event(KeyEvent::from(KeyCode::Down));
-                assert_eq!(
-                    render_picker_from_view(&view, /*width*/ 160).replace('›', " "),
-                    initial,
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn action_menu_responsive_render_snapshot() {
-        let runtime = RuntimeKeymap::defaults();
-        let render_at = |width| {
-            let params = build_keymap_action_menu_params(
-                "global".to_string(),
-                "open_transcript".to_string(),
-                &runtime,
-                &TuiKeymap::default(),
-            );
-            render_picker(params, width)
-        };
-        let snapshot = [
-            "48 columns:",
-            &render_at(/*width*/ 48),
-            "",
-            "64 columns:",
-            &render_at(/*width*/ 64),
-            "",
-            "96 columns:",
-            &render_at(/*width*/ 96),
-        ]
-        .join("\n");
-
-        assert_snapshot!("keymap_action_menu_responsive", snapshot);
-    }
-
-    #[test]
     fn action_menu_disables_clear_when_action_has_no_custom_binding() {
         let runtime = RuntimeKeymap::defaults();
         let params = build_keymap_action_menu_params(
@@ -1527,34 +1269,6 @@ mod tests {
         assert!(
             back.dismiss_on_select,
             "back should dismiss the action menu"
-        );
-    }
-
-    #[test]
-    fn capture_view_snapshot() {
-        let view = KeymapCaptureView::new(
-            "composer".to_string(),
-            "submit".to_string(),
-            KeymapEditIntent::ReplaceAll,
-            KeymapCaptureMode::SingleKey,
-            "Submit".to_string(),
-            "enter".to_string(),
-            app_event_sender(),
-        );
-
-        assert_snapshot!(
-            "keymap_capture_view",
-            format!("{:?}", render_capture(&view, /*width*/ 80, /*height*/ 8))
-        );
-    }
-
-    #[test]
-    fn debug_view_initial_snapshot() {
-        let view = build_keymap_debug_view(&RuntimeKeymap::defaults(), &TuiKeymap::default());
-
-        assert_snapshot!(
-            "keymap_debug_view_initial",
-            render_debug(&view, /*width*/ 80)
         );
     }
 

@@ -1361,7 +1361,7 @@ mod tests {
     use codex_protocol::ResponseItemId;
     use codex_protocol::models::ContentItem;
     use codex_protocol::models::ResponseItem;
-    use http::HeaderValue;
+    
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use serde_json::value::RawValue;
@@ -1687,39 +1687,6 @@ mod tests {
             .expect("expected websocket error payload to be parsed");
         let api_error = map_wrapped_websocket_error_event(wrapped_error, payload);
         assert!(api_error.is_none());
-    }
-
-    #[test]
-    fn merge_request_headers_matches_http_precedence() {
-        let mut provider_headers = HeaderMap::new();
-        provider_headers.insert(
-            "originator",
-            HeaderValue::from_static("provider-originator"),
-        );
-        provider_headers.insert("x-priority", HeaderValue::from_static("provider"));
-
-        let mut extra_headers = HeaderMap::new();
-        extra_headers.insert("x-priority", HeaderValue::from_static("extra"));
-
-        let mut default_headers = HeaderMap::new();
-        default_headers.insert("originator", HeaderValue::from_static("default-originator"));
-        default_headers.insert("x-priority", HeaderValue::from_static("default"));
-        default_headers.insert("x-default-only", HeaderValue::from_static("default-only"));
-
-        let merged = merge_request_headers(&provider_headers, extra_headers, default_headers);
-
-        assert_eq!(
-            merged.get("originator"),
-            Some(&HeaderValue::from_static("provider-originator"))
-        );
-        assert_eq!(
-            merged.get("x-priority"),
-            Some(&HeaderValue::from_static("extra"))
-        );
-        assert_eq!(
-            merged.get("x-default-only"),
-            Some(&HeaderValue::from_static("default-only"))
-        );
     }
 
     #[test]

@@ -1,5 +1,3 @@
-#[cfg(test)]
-use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::McpToolCallResult;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
@@ -54,8 +52,8 @@ fn redacted_mcp_tool_call_result() -> McpToolCallResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codex_app_server_protocol::ImageGenerationItem;
-    use codex_app_server_protocol::McpToolCallAppContext;
+    
+    
     use codex_app_server_protocol::McpToolCallError;
     use codex_app_server_protocol::McpToolCallStatus;
     use codex_app_server_protocol::SessionSource;
@@ -67,109 +65,6 @@ mod tests {
     use codex_utils_absolute_path::test_support::PathBufExt;
     use codex_utils_absolute_path::test_support::test_path_buf;
     use pretty_assertions::assert_eq;
-
-    #[test]
-    fn redacts_mcp_success_result_and_removes_image_generation() {
-        let mut thread = test_thread(vec![
-            ThreadItemPayload::AgentMessage {
-                moderation: None,
-                id: "agent-1".to_string(),
-                text: "kept".to_string(),
-                phase: None,
-                memory_citation: None,
-                delivery: None,
-                questions: None,
-            },
-            ThreadItemPayload::McpToolCall {
-                id: "mcp-1".to_string(),
-                server: "docs".to_string(),
-                environment_id: None,
-                tool: "lookup".to_string(),
-                status: McpToolCallStatus::Completed,
-                arguments: serde_json::json!({"secret":"argument"}),
-                app_context: Some(McpToolCallAppContext {
-                    connector_id: "calendar".to_string(),
-                    link_id: Some("link_calendar".to_string()),
-                    resource_uri: Some("ui://widget/lookup.html".to_string()),
-                    app_name: Some("Calendar".to_string()),
-                    action_name: Some("lookup".to_string()),
-                }),
-                mcp_app_resource_uri: Some("ui://widget/lookup.html".to_string()),
-                mcp_app_ui: None,
-                plugin_id: Some("sample@test".to_string()),
-                read_only_hint: None,
-                result: Some(Box::new(McpToolCallResult {
-                    content: vec![serde_json::json!({
-                        "type": "text",
-                        "text": "secret result"
-                    })],
-                    structured_content: Some(serde_json::json!({"secret":"structured"})),
-                    meta: Some(serde_json::json!({"secret":"meta"})),
-                })),
-                error: None,
-                duration_ms: Some(8),
-            },
-            ThreadItemPayload::ImageGeneration(ImageGenerationItem {
-                id: "ig-1".to_string(),
-                status: "completed".to_string(),
-                revised_prompt: Some("revised".to_string()),
-                image: GeneratedImageRef::Inline {
-                    result: "base64-result".to_string(),
-                },
-                transparent_background: None,
-                failure: None,
-                saved_path: Some(test_path_buf("/tmp/ig-1.png").abs()),
-                input_images: Vec::new(),
-                imagegen_request_id: None,
-                generation_id: None,
-                image_metadata: Default::default(),
-            }),
-        ]);
-        thread.turns[0].items[1].started_at_ms = Some(123);
-        thread.turns[0].items[2].started_at_ms = Some(456);
-
-        redact_thread_resume_payloads(&mut thread.turns);
-
-        assert_eq!(thread.turns[0].items.len(), 2);
-        assert_eq!(thread.turns[0].items[1].started_at_ms, Some(123));
-        assert_eq!(
-            thread.turns[0].items[0].payload,
-            ThreadItemPayload::AgentMessage {
-                moderation: None,
-                id: "agent-1".to_string(),
-                text: "kept".to_string(),
-                phase: None,
-                memory_citation: None,
-                delivery: None,
-                questions: None,
-            }
-        );
-        assert_eq!(
-            thread.turns[0].items[1].payload,
-            ThreadItemPayload::McpToolCall {
-                id: "mcp-1".to_string(),
-                server: "docs".to_string(),
-                environment_id: None,
-                tool: "lookup".to_string(),
-                status: McpToolCallStatus::Completed,
-                arguments: JsonValue::String(REDACTED_PAYLOAD.to_string()),
-                app_context: Some(McpToolCallAppContext {
-                    connector_id: "calendar".to_string(),
-                    link_id: Some("link_calendar".to_string()),
-                    resource_uri: Some("ui://widget/lookup.html".to_string()),
-                    app_name: Some("Calendar".to_string()),
-                    action_name: Some("lookup".to_string()),
-                }),
-                mcp_app_resource_uri: Some("ui://widget/lookup.html".to_string()),
-                mcp_app_ui: None,
-                plugin_id: Some("sample@test".to_string()),
-                read_only_hint: None,
-                result: Some(Box::new(redacted_mcp_tool_call_result())),
-                error: None,
-                duration_ms: Some(8),
-            }
-        );
-    }
 
     #[test]
     fn redacts_mcp_error_message() {

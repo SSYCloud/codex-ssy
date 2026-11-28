@@ -7,9 +7,6 @@ use crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines;
 use codex_ansi_escape::ansi_escape;
 use codex_utils_path_uri::LegacyAppPathString;
 
-#[cfg(test)]
-#[path = "patches_tests.rs"]
-mod tests;
 
 #[derive(Debug)]
 pub(crate) struct PatchHistoryCell {

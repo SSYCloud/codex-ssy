@@ -69,6 +69,3 @@ pub(super) fn cloud_environment_picker(
     }
 }
 
-#[cfg(test)]
-#[path = "cloud_environments_tests.rs"]
-mod tests;

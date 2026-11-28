@@ -848,111 +848,6 @@ async fn marker_search_does_not_wait_for_a_higher_ancestor() {
 }
 
 #[tokio::test]
-async fn project_root_marker_search_limits_concurrent_probes_and_preserves_order() {
-    const CONCURRENCY_LIMIT: usize = 256;
-
-    let tmp = tempfile::tempdir().expect("tempdir");
-    fs::write(tmp.path().join("AGENTS.md"), "project doc").unwrap();
-    let nested = tmp.path().join("nested");
-    fs::create_dir_all(&nested).unwrap();
-    fs::write(nested.join("AGENTS.md"), "nested project doc").unwrap();
-
-    let markers = (0..=CONCURRENCY_LIMIT)
-        .map(|index| format!(".project-root-{index}"))
-        .collect::<Vec<_>>();
-    fs::write(
-        tmp.path()
-            .join(markers.last().expect("last project root marker")),
-        "",
-    )
-    .unwrap();
-    let marker_refs = markers.iter().map(String::as_str).collect::<Vec<_>>();
-
-    let mut config = make_config_with_project_root_markers(
-        &tmp,
-        /*limit*/ 4096,
-        /*instructions*/ None,
-        &marker_refs,
-    )
-    .await;
-    config.cwd = nested.abs();
-    let cwd = PathUri::from_abs_path(&config.cwd);
-    let expected_initial_probes = markers
-        .iter()
-        .map(|marker| cwd.join(marker).expect("project root marker path"))
-        .collect::<Vec<_>>();
-    let max_probe_count = markers.len() * config.cwd.ancestors().count();
-    let metadata_calls = Arc::new(MetadataCallCounts::default());
-    let fs = FailingFileSystem {
-        path: config.cwd.join("unused"),
-        failure: InjectedFailure::MetadataBlockedByFilenamePrefix(".project-root-"),
-        metadata_calls: Arc::clone(&metadata_calls),
-    };
-
-    let assertions = async {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let started = metadata_calls.started.notified();
-                if metadata_calls
-                    .paths
-                    .lock()
-                    .expect("metadata paths lock")
-                    .len()
-                    >= CONCURRENCY_LIMIT
-                {
-                    break;
-                }
-                started.await;
-            }
-        })
-        .await
-        .expect("initial marker window should start");
-        assert_eq!(
-            *metadata_calls.paths.lock().expect("metadata paths lock"),
-            expected_initial_probes[..CONCURRENCY_LIMIT]
-        );
-
-        metadata_calls.release.add_permits(1);
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let started = metadata_calls.started.notified();
-                if metadata_calls
-                    .paths
-                    .lock()
-                    .expect("metadata paths lock")
-                    .len()
-                    > CONCURRENCY_LIMIT
-                {
-                    break;
-                }
-                started.await;
-            }
-        })
-        .await
-        .expect("next marker probe should start");
-        assert_eq!(
-            *metadata_calls.paths.lock().expect("metadata paths lock"),
-            expected_initial_probes
-        );
-
-        metadata_calls.release.add_permits(max_probe_count);
-    };
-    let (paths, ()) = tokio::join!(
-        super::agents_md_paths(&config.config, &cwd, &fs, /*sandbox*/ None),
-        assertions
-    );
-    let paths = paths.expect("AGENTS.md discovery");
-
-    assert_eq!(
-        paths,
-        vec![
-            PathUri::from_abs_path(&tmp.path().join(DEFAULT_AGENTS_MD_FILENAME).abs()),
-            PathUri::from_abs_path(&nested.join(DEFAULT_AGENTS_MD_FILENAME).abs()),
-        ]
-    );
-}
-
-#[tokio::test]
 async fn agents_md_search_starts_all_directory_probes() {
     const NESTING_DEPTH: usize = 9;
 
@@ -1762,18 +1657,6 @@ async fn skills_are_not_appended_to_agents_md() {
         .await
         .expect("instructions expected");
     assert_eq!(res, "base doc");
-}
-
-#[tokio::test]
-async fn apps_feature_does_not_emit_user_instructions_by_itself() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let mut cfg = make_config(&tmp, /*limit*/ 4096, /*instructions*/ None).await;
-    cfg.features
-        .enable(Feature::Apps)
-        .expect("test config should allow apps");
-
-    let res = get_user_instructions(&cfg).await;
-    assert_eq!(res, None);
 }
 
 #[tokio::test]

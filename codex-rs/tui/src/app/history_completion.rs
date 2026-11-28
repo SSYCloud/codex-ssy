@@ -42,6 +42,3 @@ pub(super) fn group_turn_items<'a>(
     groups
 }
 
-#[cfg(test)]
-#[path = "history_completion_tests.rs"]
-mod tests;

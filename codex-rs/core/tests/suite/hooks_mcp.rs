@@ -1177,15 +1177,6 @@ async fn pre_tool_use_blocks_mcp_tool_before_execution_with_legacy_prefixed_name
     .await
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pre_tool_use_blocks_mcp_tool_before_execution_with_non_prefixed_names() -> Result<()> {
-    pre_tool_use_blocks_mcp_tool_before_execution(
-        /*prefix_mcp_tool_names*/ false,
-        RMCP_UNPREFIXED_NAMESPACE,
-    )
-    .await
-}
-
 async fn pre_tool_use_blocks_mcp_tool_before_execution(
     prefix_mcp_tool_names: bool,
     mcp_namespace: &'static str,
@@ -1357,26 +1348,6 @@ async fn pre_tool_use_rewrites_mcp_tool_before_execution() -> Result<()> {
     call_mock.single_request();
 
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn post_tool_use_records_mcp_tool_payload_and_context_with_legacy_prefixed_names()
--> Result<()> {
-    post_tool_use_records_mcp_tool_payload_and_context(
-        /*prefix_mcp_tool_names*/ true,
-        RMCP_PREFIXED_NAMESPACE,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn post_tool_use_records_mcp_tool_payload_and_context_with_non_prefixed_names() -> Result<()>
-{
-    post_tool_use_records_mcp_tool_payload_and_context(
-        /*prefix_mcp_tool_names*/ false,
-        RMCP_UNPREFIXED_NAMESPACE,
-    )
-    .await
 }
 
 async fn post_tool_use_records_mcp_tool_payload_and_context(

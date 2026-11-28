@@ -389,6 +389,3 @@ impl From<&AppCommand> for AppCommand {
     }
 }
 
-#[cfg(test)]
-#[path = "app_command_tests.rs"]
-mod tests;

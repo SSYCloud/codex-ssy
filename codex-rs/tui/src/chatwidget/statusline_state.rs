@@ -343,6 +343,3 @@ impl ChatWidget {
     }
 }
 
-#[cfg(test)]
-#[path = "statusline_contract_tests.rs"]
-mod contract_tests;

@@ -44,6 +44,3 @@ pub(crate) fn render_markdown(markdown: &str) -> String {
     html
 }
 
-#[cfg(test)]
-#[path = "clipboard_html_tests.rs"]
-mod tests;

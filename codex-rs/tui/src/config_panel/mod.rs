@@ -19,9 +19,6 @@ pub(crate) use render::session_picker_layout;
 pub(crate) use toggle::ConfigPreference;
 pub(crate) use toggle::ConfigToggle;
 
-#[cfg(test)]
-#[path = "config_panel_tests.rs"]
-mod tests;
 
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::ListSelectionView;

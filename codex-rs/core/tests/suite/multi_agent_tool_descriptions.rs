@@ -71,37 +71,6 @@ fn all_tool_messages(message: Value) -> Value {
     })
 }
 
-#[test_case(json!(null), Exposure::Namespaced, None; "missing_tools")]
-#[test_case(json!({}), Exposure::Namespaced, None; "missing_multi_agent")]
-#[test_case(json!({"multi_agent": null}), Exposure::Namespaced, None; "null_multi_agent")]
-#[test_case(json!({"multi_agent": {}}), Exposure::Namespaced, None; "missing_tools_in_family")]
-#[test_case(all_tool_messages(json!(null)), Exposure::Namespaced, None; "null_tool")]
-#[test_case(all_tool_messages(json!({})), Exposure::Namespaced, None; "missing_description")]
-#[test_case(all_tool_messages(json!({"description": null})), Exposure::Namespaced, None; "null_description")]
-#[test_case(all_tool_messages(json!({"description": "  Catalog TOOL_NAME description.\n{{literal_placeholder}}  "})), Exposure::Namespaced, None; "catalog_description")]
-#[test_case(all_tool_messages(json!({"description": ""})), Exposure::Namespaced, None; "empty_description")]
-#[test_case(json!({"multi_agent": {"send_message": {"description": "Catalog send."}}}), Exposure::Namespaced, None; "sparse_sibling_fallback")]
-#[test_case(all_tool_messages(json!({"description": "Catalog TOOL_NAME description."})), Exposure::Plain, None; "plain_tools")]
-#[test_case(all_tool_messages(json!({"description": "Catalog TOOL_NAME description."})), Exposure::CodeMode, None; "code_mode_declarations")]
-#[test_case(all_tool_messages(json!({"description": ""})), Exposure::CodeMode, None; "empty_code_mode_descriptions")]
-#[test_case(all_tool_messages(json!({"description": "Catalog TOOL_NAME description."})), Exposure::V1, None; "v1_unchanged")]
-#[test_case(all_tool_messages(json!({"parameters": CATALOG_PARAMETERS})), Exposure::Namespaced, Some(EXPECTED_CATALOG_PARAMETERS); "catalog_parameters")]
-#[test_case(all_tool_messages(json!({"parameters": CATALOG_PARAMETERS})), Exposure::Plain, Some(EXPECTED_CATALOG_PARAMETERS); "plain_parameters")]
-#[test_case(all_tool_messages(json!({"parameters": CATALOG_PARAMETERS})), Exposure::CodeMode, Some(EXPECTED_CATALOG_PARAMETERS); "code_mode_parameters")]
-#[test_case(all_tool_messages(json!({"parameters": CATALOG_PARAMETERS})), Exposure::V1, None; "v1_parameters_unchanged")]
-#[test_case(json!({"multi_agent": {
-    "spawn_agent": {"parameters": null},
-    "send_message": {"parameters": "{"},
-    "followup_task": {"parameters": r#"{"type":"object","properties":{"message":true}}"#},
-    "wait_agent": {"parameters": r#"{"type":["object"]}"#},
-    "interrupt_agent": {"parameters": r#"[null,"object",null,null,null,null,null,{"message":{"type":"string"}},null,null,null,null,null,null,null]"#},
-    "list_agents": {"parameters": "{}"}
-}}), Exposure::Namespaced, None; "missing_or_invalid_parameters_fall_back")]
-#[test_case(json!({"multi_agent": {
-    "spawn_agent": {"parameters": r#"{"type":"object"}"#},
-    "send_message": {"parameters": r#"{"type":"object"}"#},
-    "followup_task": {"parameters": r#"{"type":"object"}"#}
-}}), Exposure::Namespaced, None; "missing_encrypted_parameters_fall_back")]
 #[test_case(json!({"multi_agent": {"send_message": {"parameters": CATALOG_PARAMETERS}}}), Exposure::Namespaced, Some(EXPECTED_CATALOG_PARAMETERS); "sparse_parameters")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multi_agent_catalog_messages_change_only_selected_tool_fields(

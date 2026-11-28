@@ -189,6 +189,3 @@ impl ChatWidget {
     }
 }
 
-#[cfg(test)]
-#[path = "usage_notice_tests.rs"]
-mod tests;

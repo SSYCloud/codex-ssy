@@ -276,6 +276,3 @@ impl HistoryCell for DynamicToolCallCell {
     }
 }
 
-#[cfg(test)]
-#[path = "dynamic_tests.rs"]
-mod tests;

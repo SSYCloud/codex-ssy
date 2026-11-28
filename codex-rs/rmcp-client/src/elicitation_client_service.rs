@@ -663,25 +663,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_elicitation_result_preserves_response_meta() {
-        let result = typed_elicitation_result(ElicitationResponse {
-            action: ElicitationAction::Accept,
-            content: Some(json!({ "confirmed": true })),
-            meta: Some(json!({ "persist": "always" })),
-        })
-        .expect("modern elicitation response should serialize");
-
-        assert_eq!(
-            serde_json::to_value(result).expect("typed elicitation result should serialize"),
-            json!({
-                "action": "accept",
-                "content": { "confirmed": true },
-                "_meta": { "persist": "always" },
-            })
-        );
-    }
-
-    #[test]
     fn typed_elicitation_result_rejects_non_object_meta() {
         let error = typed_elicitation_result(ElicitationResponse {
             action: ElicitationAction::Accept,

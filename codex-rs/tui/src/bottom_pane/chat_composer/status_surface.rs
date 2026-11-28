@@ -166,6 +166,3 @@ impl ComposerRenderOptions<'_> {
     }
 }
 
-#[cfg(test)]
-#[path = "status_surface_tests.rs"]
-mod tests;

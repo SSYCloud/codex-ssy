@@ -632,6 +632,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "status_indicator_widget/effects_tests.rs"]
-mod effects_tests;

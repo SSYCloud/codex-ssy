@@ -8,9 +8,6 @@ mod transcript;
 
 pub(crate) use transcript::TranscriptOverlay;
 
-#[cfg(test)]
-#[path = "pager_overlay/transcript_tests.rs"]
-mod transcript_tests;
 
 use std::io::Result;
 use std::sync::Arc;

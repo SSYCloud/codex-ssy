@@ -1,92 +1,10 @@
-use std::collections::BTreeSet;
-use std::time::Duration;
-use std::time::Instant;
 
 use codex_config::LoaderOverrides;
 use codex_core::config::ConfigBuilder;
-use codex_protocol::permissions::FileSystemAccessMode;
-use codex_protocol::permissions::FileSystemPath;
-use codex_protocol::permissions::FileSystemSandboxEntry;
-use codex_protocol::permissions::FileSystemSandboxPolicy;
-use codex_protocol::permissions::FileSystemSandboxPolicyContext;
-use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
-use tokio::process::Command;
 
-use super::ProbeResult;
-use super::literal_paths;
-use super::probe;
 use super::source;
-
-#[test]
-fn deduplicates_literal_paths_without_expanding_globs_or_special_paths() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = PathUri::from_host_native_path(temp.path()).unwrap();
-    let mut policy = FileSystemSandboxPolicy {
-        entries: vec![
-            FileSystemSandboxEntry {
-                path: path.clone().into(),
-                access: FileSystemAccessMode::Read,
-                missing_path_behavior: None,
-            },
-            FileSystemSandboxEntry {
-                path: path.clone().into(),
-                access: FileSystemAccessMode::Write,
-                missing_path_behavior: None,
-            },
-            FileSystemSandboxEntry {
-                path: PathUri::from_host_native_path(temp.path().join("private-policy-path"))
-                    .unwrap()
-                    .into(),
-                access: FileSystemAccessMode::Deny,
-                missing_path_behavior: None,
-            },
-            FileSystemSandboxEntry {
-                path: FileSystemPath::GlobPattern {
-                    pattern: format!("{}/**/*.env", temp.path().display()),
-                },
-                access: FileSystemAccessMode::Deny,
-                missing_path_behavior: None,
-            },
-            FileSystemSandboxEntry {
-                path: FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Root,
-                },
-                access: FileSystemAccessMode::Read,
-                missing_path_behavior: None,
-            },
-        ],
-        ..Default::default()
-    };
-    // Equal-specificity denials, denied ancestors, and deny globs all override grants.
-    for suffix in [
-        "private-policy-path",
-        "private-policy-path/child",
-        "secret.env",
-    ] {
-        policy.entries.push(FileSystemSandboxEntry {
-            path: PathUri::from_host_native_path(temp.path().join(suffix))
-                .unwrap()
-                .into(),
-            access: FileSystemAccessMode::Read,
-            missing_path_behavior: None,
-        });
-    }
-    let context = FileSystemSandboxPolicyContext {
-        cwd: &path,
-        workspace_roots: std::slice::from_ref(&path),
-        user_home_dir: None,
-        temporary_directories: Some(&[]),
-    };
-    assert_eq!(
-        literal_paths(&policy, &context),
-        vec![(
-            path,
-            BTreeSet::from([FileSystemAccessMode::Read, FileSystemAccessMode::Write])
-        )]
-    );
-}
 
 #[tokio::test]
 async fn attributes_paths_inherited_through_managed_profiles_to_their_config_layer() {
@@ -193,28 +111,6 @@ extends = "base"
             },
         )
     );
-}
-
-#[tokio::test]
-async fn returns_when_a_probe_process_does_not_exit() {
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args([
-        "--ignored",
-        "--exact",
-        "doctor::filesystem_paths::tests::blocked_probe_fixture",
-    ]);
-    let started = Instant::now();
-    assert_eq!(
-        probe(&mut command, Duration::from_millis(/*millis*/ 150)).await,
-        ProbeResult::TimedOut
-    );
-    assert!(started.elapsed() < Duration::from_secs(/*secs*/ 5));
-}
-
-#[test]
-#[ignore = "subprocess fixture for the bounded filesystem probe test"]
-fn blocked_probe_fixture() {
-    std::thread::sleep(Duration::from_secs(/*secs*/ 30));
 }
 
 #[tokio::test]

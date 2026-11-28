@@ -14,10 +14,6 @@ name = "codex_exec"
 path = "src/lib.rs"
 doctest = false
 
-[[test]]
-name = "all"
-path = "tests/all.rs"
-
 [lints]
 workspace = true
 

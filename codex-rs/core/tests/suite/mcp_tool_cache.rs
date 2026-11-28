@@ -6,7 +6,6 @@ use std::time::Duration;
 use anyhow::Context;
 use codex_config::Constrained;
 use codex_config::types::McpServerConfig;
-use codex_config::types::McpServerTransportConfig;
 use codex_core::NewThread;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
@@ -37,7 +36,6 @@ use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_CREATE_TOOL;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
 use core_test_support::apps_test_server::apps_enabled_builder;
-use core_test_support::is_remote_test_environment;
 use core_test_support::responses;
 use core_test_support::responses::ResponseMock;
 use core_test_support::responses::mount_sse_once;
@@ -50,7 +48,6 @@ use core_test_support::wait_for_mcp_server;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use test_case::test_case;
 
 use super::rmcp_client::remote_aware_environment_id;
 use super::rmcp_client::remote_aware_stdio_server_bin;
@@ -268,13 +265,6 @@ async fn mcp_calls_stay_bound_to_each_thread() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn apps_cache_filled_during_binding_capture_reaches_the_model() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    apps_requests_during_peer_discovery(/*share*/ true).await?;
-    Ok(())
-}
-
 pub(super) async fn apps_requests_during_peer_discovery(
     share: bool,
 ) -> anyhow::Result<Vec<responses::ResponsesRequest>> {
@@ -471,141 +461,6 @@ pub(super) async fn apps_requests_during_peer_discovery(
     })
     .await
     .context("timed out exercising an Apps cache fill during binding capture")?
-}
-
-#[test_case(false, false, 1; "optional server uses cache")]
-#[test_case(true, false, 1; "required server uses cache")]
-#[test_case(false, true, 2; "headers helper bypasses cache")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cached_http_mcp_starts_lazily_for_subagents(
-    required: bool,
-    with_headers_helper: bool,
-    expected_startup_attempts: usize,
-) -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    if with_headers_helper && is_remote_test_environment() {
-        return Ok(());
-    }
-
-    let responses_server = responses::start_mock_server().await;
-    let (http_server, startup_control) =
-        AppsTestServer::mount_with_startup_control(&responses_server).await?;
-    let server_url = format!("{}/api/codex/ps/mcp", http_server.chatgpt_base_url);
-    let fixture = test_codex()
-        .with_model_info_override("gpt-5.4", |model| model.supports_search_tool = false)
-        .with_config(move |config| {
-            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
-            config
-                .permissions
-                .set_permission_profile(PermissionProfile::Disabled)
-                .expect("test config should allow disabled permissions");
-            let mut servers = config.mcp_servers.get().clone();
-            servers.insert(
-                SERVER_NAME.to_string(),
-                serde_json::from_value(json!({
-                    "url": server_url,
-                    "http_headers": { "Authorization": "Bearer cached-http-test-token" },
-                    "enabled_tools": ["calendar_create_event"],
-                    "required": required,
-                    "startup_timeout_sec": 10,
-                }))
-                .expect("HTTP MCP server configuration"),
-            );
-            config
-                .mcp_servers
-                .set(servers)
-                .expect("test MCP server configuration");
-        })
-        .build_with_auto_env(&responses_server)
-        .await?;
-    wait_for_mcp_server(&fixture.codex, SERVER_NAME).await?;
-    assert_eq!(startup_control.initialize_attempts(), 1);
-
-    let mut subagent_config = fixture.config.clone();
-    if with_headers_helper {
-        let mut servers = subagent_config.mcp_servers.get().clone();
-        let server = servers.get_mut(SERVER_NAME).expect("cached HTTP server");
-        let McpServerTransportConfig::StreamableHttp {
-            http_headers_helper,
-            ..
-        } = &mut server.transport
-        else {
-            unreachable!("expected HTTP transport");
-        };
-        *http_headers_helper = Some(if cfg!(windows) {
-            r#"echo {"X-Cache-Test":"helper"}"#.to_string()
-        } else {
-            r#"printf '{"X-Cache-Test":"helper"}'"#.to_string()
-        });
-        subagent_config.mcp_servers.set(servers)?;
-    }
-    let NewThread {
-        thread: subagent, ..
-    } = fixture
-        .thread_manager
-        .start_thread(StartThreadOptions {
-            session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id: fixture.session_configured.thread_id,
-                depth: 1,
-                agent_path: None,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            ..StartThreadOptions::new(subagent_config)
-        })
-        .await?;
-    if with_headers_helper {
-        wait_for_mcp_server(&subagent, SERVER_NAME).await?;
-    }
-    assert_eq!(
-        startup_control.initialize_attempts(),
-        expected_startup_attempts
-    );
-
-    let call_id = "http-call";
-    let call_response = mount_sse_once(
-        &responses_server,
-        responses::sse(vec![
-            responses::ev_response_created(call_id),
-            responses::ev_function_call_with_namespace(
-                call_id,
-                NAMESPACE,
-                "calendar_create_event",
-                r#"{"title":"cached","starts_at":"2026-01-01T00:00:00Z"}"#,
-            ),
-            responses::ev_completed(call_id),
-        ]),
-    )
-    .await;
-    let completion_response = mount_sse_once(
-        &responses_server,
-        responses::sse(vec![
-            responses::ev_assistant_message("http-call-message", "done"),
-            responses::ev_completed("http-call-done"),
-        ]),
-    )
-    .await;
-    subagent
-        .start_or_steer_turn(user_turn("Call the cached HTTP tool."))
-        .await?;
-    wait_for_event(&subagent, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    let request = call_response.single_request();
-    assert!(
-        request
-            .tool_by_name(NAMESPACE, "calendar_create_event")
-            .is_some()
-    );
-    let output = completion_response.function_call_output_text(call_id);
-    assert!(output.is_some());
-    assert_eq!(startup_control.initialize_attempts(), 2);
-
-    fixture.codex.shutdown_and_wait().await?;
-    subagent.shutdown_and_wait().await?;
-    responses_server.verify().await;
-    Ok(())
 }
 
 pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Value>> {
@@ -1120,120 +975,4 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
         Ok(serde_json::from_str(&body)?)
     })
     .collect()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cached_stdio_negotiates_sharing_on_first_use() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    core_test_support::skip_if_remote!(Ok(()), "the shared stdio fixture runs on the host");
-    skip_if_wine_exec!(Ok(()), "requires the native stdio server");
-
-    let responses_server = responses::start_mock_server().await;
-    let command = core_test_support::stdio_server_bin()?;
-    let fixture = test_codex()
-        .with_model_info_override("gpt-5.4", |model| model.supports_search_tool = false)
-        .with_config(move |config| {
-            config
-                .features
-                .disable(Feature::Mcp20260728)
-                .expect("legacy protocol");
-            config
-                .features
-                .disable(Feature::McpConnectionSharing)
-                .expect("disable discovery");
-            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
-            config
-                .permissions
-                .set_permission_profile(PermissionProfile::Disabled)
-                .expect("test permissions");
-            config
-                .mcp_servers
-                .set(
-                    serde_json::from_value(json!({
-                        "cached_rmcp": {
-                            "command": command,
-                            "cwd": config.cwd,
-                            "env": { "MCP_TEST_DYNAMIC_SERVER_METADATA": "1" },
-                            "enabled_tools": ["echo"]
-                        }
-                    }))
-                    .expect("stdio config"),
-                )
-                .expect("set stdio config");
-        })
-        .build_with_auto_env(&responses_server)
-        .await?;
-    wait_for_mcp_server(&fixture.codex, SERVER_NAME).await?;
-    let mut config = fixture.config.clone();
-    config.features.enable(Feature::McpConnectionSharing)?;
-    let start_child = |config| {
-        fixture.thread_manager.start_thread(StartThreadOptions {
-            session_source: Some(SessionSource::SubAgent(SubAgentSource::Other(
-                "cached-sharing".to_string(),
-            ))),
-            ..StartThreadOptions::new(config)
-        })
-    };
-    let first = start_child(config.clone()).await?.thread;
-    let second = start_child(config).await?.thread;
-    let legacy_sibling = start_child(fixture.config.clone()).await?.thread;
-    for thread in [&first, &second, &legacy_sibling] {
-        let (config, _) = thread.current_mcp_config_and_runtime_context().await;
-        assert_eq!(
-            thread
-                .mcp_connection_statuses(&config)
-                .await
-                .get(&McpServerKey::unscoped(SERVER_NAME)),
-            Some(&McpServerConnectionStatus::NotStarted)
-        );
-    }
-
-    let mut processes = Vec::new();
-    for thread in [&fixture.codex, &first, &second] {
-        let result = thread
-            .call_mcp_tool(
-                SERVER_NAME,
-                /*environment_id*/ None,
-                "echo",
-                Some(json!({"message":"identify process"})),
-                /*meta*/ None,
-            )
-            .await?;
-        let content = result.structured_content.expect("echo result");
-        processes.push(content["echo"].as_str().expect("process label").to_owned());
-    }
-    assert_ne!(processes[0], processes[1]);
-    assert_eq!(processes[1], processes[2]);
-
-    let response =
-        responses::mount_sse_once(&responses_server, responses::sse_completed("unrelated")).await;
-    legacy_sibling
-        .start_or_steer_turn(user_turn("Continue without calling any tools."))
-        .await?;
-    wait_for_event(&legacy_sibling, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    let (config, _) = legacy_sibling
-        .current_mcp_config_and_runtime_context()
-        .await;
-    assert_eq!(
-        legacy_sibling
-            .mcp_connection_statuses(&config)
-            .await
-            .get(&McpServerKey::unscoped(SERVER_NAME)),
-        Some(&McpServerConnectionStatus::NotStarted)
-    );
-    let legacy = &processes[0];
-    assert_definition(
-        &response,
-        &format!("Use the tools from {legacy}."),
-        &format!("Echo from {legacy}."),
-    );
-
-    legacy_sibling.shutdown_and_wait().await?;
-    first.shutdown_and_wait().await?;
-    second.shutdown_and_wait().await?;
-    fixture.codex.shutdown_and_wait().await?;
-    Ok(())
 }

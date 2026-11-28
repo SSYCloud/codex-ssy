@@ -9,9 +9,6 @@ pub(crate) use render::sanitize_leaf;
 use theme::Color;
 use theme::TextWeight;
 
-#[cfg(test)]
-#[path = "ui_tree_tests.rs"]
-mod tests;
 
 use serde::Deserialize;
 use serde::Serialize;

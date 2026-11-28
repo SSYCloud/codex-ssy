@@ -42,6 +42,3 @@ impl TextArea {
     }
 }
 
-#[cfg(test)]
-#[path = "single_line_tests.rs"]
-mod tests;

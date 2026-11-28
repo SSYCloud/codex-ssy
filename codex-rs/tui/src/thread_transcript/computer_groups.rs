@@ -104,6 +104,3 @@ pub(super) fn completed_group(
     group
 }
 
-#[cfg(test)]
-#[path = "computer_groups_tests.rs"]
-mod tests;

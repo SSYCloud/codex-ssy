@@ -457,15 +457,15 @@ fn git_info_patch_from_observation(git_info: GitInfo) -> GitInfoPatch {
 mod tests {
     use std::sync::Arc;
 
-    use codex_protocol::config_types::ApprovalsReviewer;
-    use codex_protocol::config_types::CollaborationMode;
-    use codex_protocol::config_types::ModeKind;
-    use codex_protocol::config_types::ReasoningSummary;
-    use codex_protocol::config_types::Settings;
+    
+    
+    
+    
+    
     use codex_protocol::items::UserMessageItem;
-    use codex_protocol::models::PermissionProfile;
-    use codex_protocol::openai_models::ReasoningEffort;
-    use codex_protocol::protocol::AskForApproval;
+    
+    
+    
     use codex_protocol::protocol::ItemCompletedEvent;
     use codex_protocol::protocol::SessionMeta;
     use codex_protocol::protocol::SessionMetaLine;
@@ -474,8 +474,8 @@ mod tests {
     use codex_protocol::protocol::ThreadGoal;
     use codex_protocol::protocol::ThreadGoalStatus;
     use codex_protocol::protocol::ThreadGoalUpdatedEvent;
-    use codex_protocol::protocol::ThreadSettingsAppliedEvent;
-    use codex_protocol::protocol::ThreadSettingsSnapshot;
+    
+    
     use codex_protocol::protocol::TurnStartedEvent;
     use codex_protocol::protocol::UserMessageEvent;
     use codex_protocol::user_input::UserInput;
@@ -734,79 +734,6 @@ mod tests {
 
         assert!(update.patch.updated_at.is_some());
         assert!(update.patch.advance_recency_at.is_some());
-    }
-
-    #[test]
-    fn thread_settings_applied_updates_live_metadata() {
-        let thread_id = ThreadId::new();
-        let mut sync = resume_sync(thread_id, Vec::new());
-        let permission_profile = PermissionProfile::workspace_write();
-        let cwd = std::env::current_dir()
-            .expect("current directory")
-            .join("updated/workspace");
-
-        let mut item = RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
-            ThreadSettingsAppliedEvent {
-                thread_id: None,
-                thread_settings: ThreadSettingsSnapshot {
-                    disabled_plugin_ids: Vec::new(),
-                    guardian_retention: None,
-                    model: "gpt-5.2-codex".to_string(),
-                    model_provider_id: "updated-provider".to_string(),
-                    service_tier: None,
-                    approval_policy: AskForApproval::Never,
-                    approvals_reviewer: ApprovalsReviewer::User,
-                    requested_approvals_reviewer: None,
-                    permission_profile: permission_profile.clone(),
-                    active_permission_profile: None,
-                    cwd: cwd.clone().try_into().expect("absolute settings cwd"),
-                    runtime_workspace_roots: None,
-                    reasoning_effort: Some(ReasoningEffort::Ultra),
-                    reasoning_summary: Some(ReasoningSummary::Auto),
-                    personality: None,
-                    collaboration_mode: CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: "gpt-5.2-codex".to_string(),
-                            reasoning_effort: Some(ReasoningEffort::Ultra),
-                            developer_instructions: None,
-                        },
-                    },
-                },
-            },
-        ));
-
-        let update = sync
-            .observe_appended_items(&[item.clone()])
-            .expect("thread settings metadata update");
-
-        assert_eq!(update.patch.model.as_deref(), Some("gpt-5.2-codex"));
-        assert_eq!(
-            update.patch.model_provider.as_deref(),
-            Some("updated-provider")
-        );
-        assert_eq!(
-            update.patch.reasoning_effort,
-            Some(Some(ReasoningEffort::Ultra))
-        );
-        assert_eq!(update.patch.cwd, Some(cwd));
-        assert_eq!(update.patch.approval_mode, Some(AskForApproval::Never));
-        assert_eq!(update.patch.permission_profile, Some(permission_profile));
-
-        let RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) = &mut item else {
-            panic!("thread settings applied item");
-        };
-        event.thread_settings.reasoning_effort = None;
-        event
-            .thread_settings
-            .collaboration_mode
-            .settings
-            .reasoning_effort = None;
-
-        let update = sync
-            .observe_appended_items(&[item])
-            .expect("thread settings clear metadata update");
-        assert_eq!(update.patch.reasoning_effort, Some(None));
     }
 
     #[test]

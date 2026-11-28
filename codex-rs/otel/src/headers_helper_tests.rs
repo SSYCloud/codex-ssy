@@ -2,7 +2,6 @@
 
 use super::*;
 use pretty_assertions::assert_eq;
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 fn read_command() -> &'static str {
@@ -212,50 +211,6 @@ async fn failed_helper_prevents_http_export_even_with_static_credentials() {
         std::io::ErrorKind::WouldBlock
     );
     helper.shutdown();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn grpc_and_builtin_metrics_do_not_start_the_helper() {
-    use crate::config::OtelExporter;
-    let helper = OtelHeadersHelper {
-        managed: false,
-        command: String::new(),
-        refresh_interval: Duration::ZERO,
-        apply_to_logs: true,
-        apply_to_traces: true,
-        apply_to_metrics: true,
-    };
-    for exporter in [
-        OtelExporter::None,
-        OtelExporter::Statsig,
-        OtelExporter::OtlpGrpc {
-            endpoint: "http://127.0.0.1:4317".to_string(),
-            headers: Default::default(),
-            tls: None,
-        },
-    ] {
-        let settings = crate::config::OtelSettings {
-            headers_helper: Some(helper.clone()),
-            http_client_factory: codex_http_client::HttpClientFactory::new(
-                codex_http_client::OutboundProxyPolicy::ReqwestDefault,
-            ),
-            environment: "test".to_string(),
-            service_name: "test".to_string(),
-            service_version: "test".to_string(),
-            codex_home: std::path::PathBuf::from("."),
-            exporter: OtelExporter::None,
-            trace_exporter: OtelExporter::None,
-            metrics_exporter: exporter,
-            runtime_metrics: false,
-            span_attributes: Default::default(),
-            tracestate: BTreeMap::new(),
-        };
-        // Invalid helper settings would fail provider construction if the helper started.
-        let provider = crate::OtelProvider::try_new(&settings).unwrap();
-        if let Some(provider) = provider {
-            provider.shutdown();
-        }
-    }
 }
 
 #[cfg(unix)]

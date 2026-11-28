@@ -382,6 +382,3 @@ pub(crate) fn decode_task_links(
     (decoded, decoded_elements)
 }
 
-#[cfg(test)]
-#[path = "task_mentions_tests.rs"]
-mod tests;

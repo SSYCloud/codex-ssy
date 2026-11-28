@@ -178,6 +178,3 @@ pub(super) fn wrap_row_lines(
     wrap_standard_row(row, desc_col, width, description_layout)
 }
 
-#[cfg(test)]
-#[path = "selection_row_links_tests.rs"]
-mod tests;

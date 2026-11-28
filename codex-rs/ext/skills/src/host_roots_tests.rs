@@ -495,67 +495,6 @@ async fn repo_ancestry_without_project_marker_does_not_walk_parents() {
 }
 
 /// Repeat the two remote metadata rounds with 74 ms per RPC and no repository skills.
-#[tokio::test]
-#[ignore = "manual remote filesystem latency comparison"]
-async fn time_empty_remote_repo_skill_discovery() {
-    let temp = TempDir::new().unwrap();
-    let root = absolute(temp.path());
-    let cwd = root.join("workspace/nested");
-    fs::create_dir_all(&cwd).unwrap();
-    fs::write(root.join(".git"), "gitdir: repo\n").unwrap();
-    let calls = Arc::new(BlockingMetadataCalls {
-        round_trip: std::time::Duration::from_millis(74),
-        ..Default::default()
-    });
-    calls.release.add_permits(100);
-    let remote: Arc<dyn ExecutorFileSystem> = Arc::new(BlockingMetadataFileSystem {
-        inner: Arc::clone(&LOCAL_FS),
-        calls: Arc::clone(&calls),
-    });
-    let access = FileSystemEnvironmentAccessor::unrestricted(&remote);
-    let config = stack(Vec::new());
-    let cache = Mutex::new(super::EmptyRemoteRootsCache::default());
-    for (label, cache) in [("baseline", None), ("warm", Some(&cache))] {
-        // Prewarm before measuring admission, as session initialization does.
-        let setup = std::time::Instant::now();
-        assert!(
-            repo_agents_skill_roots(
-                Some(&access),
-                &config,
-                &cwd,
-                /*project_markers*/ None,
-                cache
-            )
-            .await
-            .is_empty()
-        );
-        eprintln!("{label} first scan: {:?}", setup.elapsed());
-        if cache.is_some() {
-            let registration = std::time::Instant::now();
-            calls.watch_ready.notified().await;
-            eprintln!("background registration: {:?}", registration.elapsed());
-        }
-        let mut times = Vec::new();
-        for _ in 0..20 {
-            let start = std::time::Instant::now();
-            assert!(
-                repo_agents_skill_roots(
-                    Some(&access),
-                    &config,
-                    &cwd,
-                    /*project_markers*/ None,
-                    cache
-                )
-                .await
-                .is_empty()
-            );
-            times.push(start.elapsed());
-        }
-        times.sort_unstable();
-        eprintln!("{label}, n=20, p50={:?}, p95={:?}", times[9], times[18]);
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn empty_remote_repo_skills_are_reused_until_watch_invalidation() {
     let temp = TempDir::new().unwrap();

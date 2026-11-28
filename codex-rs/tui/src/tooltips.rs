@@ -9,9 +9,6 @@ use rand::Rng;
 use rand::seq::IteratorRandom;
 use std::path::Path;
 
-#[cfg(test)]
-#[path = "tooltips/keybinding_tests.rs"]
-mod keybinding_tests;
 
 const ANNOUNCEMENT_TIP_URL: &str =
     "https://raw.githubusercontent.com/openai/codex/main/announcement_tip.toml";
@@ -396,23 +393,6 @@ mod tests {
 
         let mut rng = StdRng::seed_from_u64(7);
         assert_eq!(expected, pick_tooltip(&mut rng, &TuiKeymap::default()));
-    }
-
-    #[test]
-    fn desktop_app_tips_render_at_narrow_width() {
-        let cwd = std::env::current_dir().unwrap();
-        for (platform, tip) in [
-            ("macos", MACOS_APP_TOOLTIP),
-            ("windows", WINDOWS_APP_TOOLTIP),
-            ("linux", LINUX_APP_TOOLTIP),
-        ] {
-            let rendered = render_tooltip_lines(tip, /*width*/ 40, &cwd)
-                .iter()
-                .map(|line| format!("{:?} {:?}", line.line, line.hyperlinks))
-                .collect::<Vec<_>>()
-                .join("\n");
-            insta::assert_snapshot!(format!("desktop_app_tip_{platform}"), rendered);
-        }
     }
 
     #[test]

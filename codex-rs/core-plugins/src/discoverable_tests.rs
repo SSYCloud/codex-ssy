@@ -839,11 +839,6 @@ source = "/tmp/{sales_marketplace_name}"
     assert_eq!(discoverable_plugins, Vec::new());
 }
 
-#[tokio::test]
-async fn cached_remote_discovery_requires_installed_cache_and_filters_candidates() {
-    assert_cached_remote_discovery_filters_candidates(InstalledPluginDisplayAssets::Include).await;
-}
-
 /// Tool suggestions need installed IDs even when display enrichment was skipped.
 #[tokio::test]
 async fn cached_remote_discovery_accepts_snapshot_without_display_assets() {

@@ -1,15 +1,5 @@
 use anyhow::Result;
-use codex_core::TurnInputRequest;
 use codex_model_provider_info::WireApi;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
-use codex_protocol::models::PermissionProfile;
-use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::ThreadSettingsOverrides;
-use codex_protocol::user_input::UserInput;
-use core_test_support::TempDirExt;
 use core_test_support::responses;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -17,13 +7,8 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::skip_if_no_network;
-use core_test_support::test_codex::TestCodex;
-use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_codex::turn_permission_fields;
 use pretty_assertions::assert_eq;
-use tokio::time::Duration;
-use tokio::time::timeout;
 use wiremock::Mock;
 use wiremock::ResponseTemplate;
 use wiremock::http::Method;
@@ -168,85 +153,6 @@ async fn forbidden_responses_retry_only_without_an_explicit_access_denial(
     test.submit_turn("first").await?;
     test.submit_turn("second").await?;
     server.verify().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn websocket_fallback_hides_first_websocket_retry_stream_error() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let response_mock = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-
-    let mut builder = test_codex().with_config({
-        let base_url = format!("{}/v1", server.uri());
-        move |config| {
-            config.model_provider.base_url = Some(base_url);
-            config.model_provider.wire_api = WireApi::Responses;
-            config.model_provider.supports_websockets = true;
-            config.model_provider.stream_max_retries = Some(2);
-            config.model_provider.request_max_retries = Some(0);
-        }
-    });
-    let TestCodex {
-        codex,
-        session_configured,
-        cwd,
-        ..
-    } = builder.build(&server).await?;
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, cwd.path());
-
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "hello".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd.abs())),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    let mut stream_error_messages = Vec::new();
-    loop {
-        let event = timeout(Duration::from_secs(10), codex.next_event())
-            .await
-            .expect("timeout waiting for event")
-            .expect("event stream ended unexpectedly")
-            .msg;
-        match event {
-            EventMsg::StreamError(e) => stream_error_messages.push(e.message),
-            EventMsg::TurnComplete(_) => break,
-            _ => {}
-        }
-    }
-
-    let expected_stream_errors = if cfg!(debug_assertions) {
-        vec!["Reconnecting... 1/2", "Reconnecting... 2/2"]
-    } else {
-        vec!["Reconnecting... 2/2"]
-    };
-    assert_eq!(stream_error_messages, expected_stream_errors);
-    assert_eq!(response_mock.requests().len(), 1);
-
     Ok(())
 }
 

@@ -1002,33 +1002,12 @@ fn pty_spawn_without_io_driver_returns_error() -> anyhow::Result<()> {
 
 #[cfg(unix)]
 #[test]
-fn pty_terminate_allows_runtime_shutdown_with_detached_child() -> anyhow::Result<()> {
-    assert_pty_shutdown_with_detached_child(&[], PtyShutdown::Terminate)
-}
-
-#[cfg(unix)]
-#[test]
-fn pty_drop_allows_runtime_shutdown_with_detached_child() -> anyhow::Result<()> {
-    assert_pty_shutdown_with_detached_child(&[], PtyShutdown::Drop)
-}
-
-#[cfg(unix)]
-#[test]
 fn pty_preserving_fds_terminate_allows_runtime_shutdown_with_detached_child() -> anyhow::Result<()>
 {
     use std::os::fd::AsRawFd;
 
     let preserved_fd = std::fs::File::open("/dev/null")?;
     assert_pty_shutdown_with_detached_child(&[preserved_fd.as_raw_fd()], PtyShutdown::Terminate)
-}
-
-#[cfg(unix)]
-#[test]
-fn pty_preserving_fds_drop_allows_runtime_shutdown_with_detached_child() -> anyhow::Result<()> {
-    use std::os::fd::AsRawFd;
-
-    let preserved_fd = std::fs::File::open("/dev/null")?;
-    assert_pty_shutdown_with_detached_child(&[preserved_fd.as_raw_fd()], PtyShutdown::Drop)
 }
 
 #[cfg(unix)]

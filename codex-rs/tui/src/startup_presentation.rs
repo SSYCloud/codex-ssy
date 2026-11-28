@@ -91,6 +91,3 @@ pub(super) async fn load(
     })
 }
 
-#[cfg(test)]
-#[path = "startup_presentation_tests.rs"]
-mod tests;

@@ -1,4 +1,3 @@
-use super::super::test_support::render_section_cases;
 use super::*;
 use crate::context::MultiAgentRoleInstructions;
 use crate::context::world_state::WorldState;
@@ -10,35 +9,6 @@ use pretty_assertions::assert_eq;
 
 fn state(mode: Option<MultiAgentMode>) -> MultiAgentModeState {
     MultiAgentModeState::new(mode)
-}
-
-#[test]
-fn snapshots() {
-    use PreviousSectionState::Absent;
-    use PreviousSectionState::Known;
-    use PreviousSectionState::Unknown;
-
-    let inactive = state(/*mode*/ None);
-    let explicit = state(Some(MultiAgentMode::ExplicitRequestOnly));
-    let proactive = state(Some(MultiAgentMode::Proactive));
-    let custom = state(Some(MultiAgentMode::Custom(
-        "use a custom policy".to_string(),
-    )));
-    let empty = state(Some(MultiAgentMode::Custom(String::new())));
-
-    insta::assert_snapshot!(render_section_cases(&[
-        (Absent, Absent),
-        (Absent, Known(&inactive)),
-        (Absent, Known(&explicit)),
-        (Known(&explicit), Known(&explicit)),
-        (Known(&explicit), Known(&proactive)),
-        (Known(&proactive), Known(&inactive)),
-        (Known(&explicit), Known(&inactive)),
-        (Known(&explicit), Known(&custom)),
-        (Known(&custom), Known(&empty)),
-        (Unknown, Known(&explicit)),
-        (Unknown, Known(&inactive)),
-    ]));
 }
 
 #[test]

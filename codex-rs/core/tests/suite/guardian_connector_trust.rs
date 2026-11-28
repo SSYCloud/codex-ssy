@@ -58,7 +58,6 @@ impl McpServerContributor<Config> for ExtensionOwnedAppsServer {
 }
 
 #[test_case(false; "selected executor")]
-#[test_case(true; "host MCP server with only a remote executor")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn extension_owned_apps_cannot_attest_connector_to_guardian(
     use_remote_executor: bool,

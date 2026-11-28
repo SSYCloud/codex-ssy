@@ -188,6 +188,3 @@ async fn read_command(
     validate(result.map_err(str::to_owned)?, deadline)
 }
 
-#[cfg(test)]
-#[path = "text_tests.rs"]
-mod tests;

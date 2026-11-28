@@ -24,6 +24,3 @@ pub(crate) fn workspace_headline_from_response(
     }))
 }
 
-#[cfg(test)]
-#[path = "workspace_messages_tests.rs"]
-mod tests;

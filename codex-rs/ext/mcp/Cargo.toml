@@ -33,9 +33,9 @@ tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+codex-http-client = { workspace = true }
 core_test_support = { workspace = true }
 axum = { workspace = true }
-codex-exec-server-test-support = { workspace = true }
 codex-login = { workspace = true }
 futures = { workspace = true }
 pretty_assertions = { workspace = true }

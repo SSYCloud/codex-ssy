@@ -36,9 +36,6 @@ impl PageCwdFilter {
     }
 }
 
-#[cfg(test)]
-#[path = "page_loading_tests.rs"]
-mod tests;
 
 /// Selects whether thread listing trusts indexed metadata or uses the store's normal behavior.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

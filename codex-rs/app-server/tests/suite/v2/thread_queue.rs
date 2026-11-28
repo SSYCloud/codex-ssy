@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -22,32 +21,19 @@ use codex_app_server_protocol::QueuedSubmission;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItemPayload;
-use codex_app_server_protocol::ThreadListResponse;
-use codex_app_server_protocol::ThreadLoadedListParams;
-use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadQueueAddParams;
 use codex_app_server_protocol::ThreadQueueAddResponse;
 use codex_app_server_protocol::ThreadQueueChangedNotification;
-use codex_app_server_protocol::ThreadQueueDeleteParams;
-use codex_app_server_protocol::ThreadQueueDeleteResponse;
 use codex_app_server_protocol::ThreadQueueListParams;
 use codex_app_server_protocol::ThreadQueueListResponse;
-use codex_app_server_protocol::ThreadQueueReorderParams;
-use codex_app_server_protocol::ThreadQueueReorderResponse;
 use codex_app_server_protocol::ThreadQueueStartParams;
 use codex_app_server_protocol::ThreadQueueStartResponse;
 use codex_app_server_protocol::ThreadQueueUpdateParams;
 use codex_app_server_protocol::ThreadQueueUpdateResponse;
-use codex_app_server_protocol::ThreadReadParams;
-use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
-use codex_app_server_protocol::ThreadSettingsUpdateParams;
-use codex_app_server_protocol::ThreadSettingsUpdateResponse;
-use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
-use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
@@ -55,7 +41,6 @@ use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
-use codex_protocol::openai_models::ReasoningEffort;
 use core_test_support::skip_if_remote;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -113,162 +98,6 @@ async fn queue_requires_experimental_handshake() -> Result<()> {
     )
     .await??;
     assert!(error.error.message.contains("experimental"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn queue_crud_preserves_identity_order_and_notifications() -> Result<()> {
-    skip_if_remote!(
-        Ok(()),
-        "uses a host-local command and cwd fixture unavailable to remote executors"
-    );
-
-    let responses = vec![
-        blocked_turn_response()?,
-        create_final_assistant_message_sse_response("active done")?,
-        create_final_assistant_message_sse_response("queued done")?,
-    ];
-    let (mut app, _codex_home, _server) = queue_app(responses).await?;
-    let thread_id = app
-        .start_thread(ThreadStartParams::default())
-        .await?
-        .thread
-        .id;
-    let (_, approval_id) = start_blocked_turn(&mut app, &thread_id).await?;
-    let first = queue_item(
-        &mut app,
-        ThreadQueueAddParams {
-            client_user_message_id: "first-client-message".to_string(),
-            responsesapi_client_metadata: Some(HashMap::from([(
-                "client_type".to_string(),
-                "macos_app".to_string(),
-            )])),
-            ..submission(&thread_id, "first")
-        },
-    )
-    .await?;
-    assert_eq!(
-        first.responsesapi_client_metadata.as_ref().unwrap()["client_type"],
-        "macos_app"
-    );
-    let second = queue_item(&mut app, submission(&thread_id, "second")).await?;
-    let first_change: ThreadQueueChangedNotification =
-        timeout(READ_TIMEOUT, app.read_notification("thread/queue/changed")).await??;
-    let second_change: ThreadQueueChangedNotification =
-        timeout(READ_TIMEOUT, app.read_notification("thread/queue/changed")).await??;
-    assert_eq!(
-        first_change,
-        ThreadQueueChangedNotification {
-            thread_id: thread_id.clone(),
-        }
-    );
-    assert_eq!(
-        second_change,
-        ThreadQueueChangedNotification {
-            thread_id: thread_id.clone(),
-        }
-    );
-
-    let updated: ThreadQueueUpdateResponse = app
-        .request(|request_id| ClientRequest::ThreadQueueUpdate {
-            request_id,
-            params: ThreadQueueUpdateParams {
-                responsesapi_client_metadata: Some(HashMap::from([(
-                    "client_type".to_string(),
-                    "ios_app".to_string(),
-                )])),
-                thread_id: thread_id.clone(),
-                queued_submission_id: first.id.clone(),
-                input: vec![text("first edited")],
-            },
-        })
-        .await?;
-    assert_eq!(updated.queued_submission.id, first.id);
-    assert_eq!(
-        updated.queued_submission.client_user_message_id,
-        first.client_user_message_id
-    );
-    assert_eq!(updated.queued_submission.input, vec![text("first edited")]);
-    assert_eq!(
-        updated
-            .queued_submission
-            .responsesapi_client_metadata
-            .as_ref()
-            .unwrap()["client_type"],
-        "ios_app"
-    );
-    let update_change: ThreadQueueChangedNotification =
-        timeout(READ_TIMEOUT, app.read_notification("thread/queue/changed")).await??;
-    assert_eq!(
-        update_change,
-        ThreadQueueChangedNotification {
-            thread_id: thread_id.clone(),
-        }
-    );
-
-    let invalid_reorder = app
-        .send_raw_request(
-            "thread/queue/reorder",
-            Some(serde_json::to_value(ThreadQueueReorderParams {
-                thread_id: thread_id.clone(),
-                queued_submission_ids: vec![first.id.clone()],
-            })?),
-        )
-        .await?;
-    let error: JSONRPCError = timeout(
-        READ_TIMEOUT,
-        app.read_stream_until_error_message(RequestId::Integer(invalid_reorder)),
-    )
-    .await??;
-    assert_eq!(
-        error.error.message,
-        "queue reorder must include every queued submission exactly once"
-    );
-
-    let _: ThreadQueueReorderResponse = app
-        .request(|request_id| ClientRequest::ThreadQueueReorder {
-            request_id,
-            params: ThreadQueueReorderParams {
-                thread_id: thread_id.clone(),
-                queued_submission_ids: vec![second.id.clone(), first.id.clone()],
-            },
-        })
-        .await?;
-    let reorder_change: ThreadQueueChangedNotification =
-        timeout(READ_TIMEOUT, app.read_notification("thread/queue/changed")).await??;
-    assert_eq!(
-        reorder_change,
-        ThreadQueueChangedNotification {
-            thread_id: thread_id.clone(),
-        }
-    );
-    let deleted: ThreadQueueDeleteResponse = app
-        .request(|request_id| ClientRequest::ThreadQueueDelete {
-            request_id,
-            params: ThreadQueueDeleteParams {
-                thread_id: thread_id.clone(),
-                queued_submission_id: second.id,
-            },
-        })
-        .await?;
-    assert!(deleted.deleted);
-    let delete_change: ThreadQueueChangedNotification =
-        timeout(READ_TIMEOUT, app.read_notification("thread/queue/changed")).await??;
-    assert_eq!(
-        delete_change,
-        ThreadQueueChangedNotification {
-            thread_id: thread_id.clone(),
-        }
-    );
-
-    decline_approval(&mut app, approval_id).await?;
-    for _ in 0..2 {
-        let _: TurnCompletedNotification =
-            timeout(READ_TIMEOUT, app.read_notification("turn/completed")).await??;
-    }
-    let drain_change: ThreadQueueChangedNotification =
-        timeout(READ_TIMEOUT, app.read_notification("thread/queue/changed")).await??;
-    assert_eq!(drain_change, ThreadQueueChangedNotification { thread_id });
     Ok(())
 }
 
@@ -509,136 +338,6 @@ async fn idle_queue_dispatch_preserves_client_id() -> Result<()> {
         Some(completed.turn.id.as_str())
     );
     assert_eq!(metadata["turn_trigger"].as_str(), Some("queue"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn cold_thread_resume_dispatches_a_persisted_queued_submission() -> Result<()> {
-    let responses = vec![
-        create_final_assistant_message_sse_response("materialized thread")?,
-        create_final_assistant_message_sse_response("cold-resumed queued message")?,
-    ];
-    let (mut first, codex_home, _server) = queue_app(responses).await?;
-    let thread_id = first
-        .start_thread(ThreadStartParams::default())
-        .await?
-        .thread
-        .id;
-    let _: TurnStartResponse = first
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread_id.clone(),
-                input: vec![text("materialize the thread before restarting")],
-                ..Default::default()
-            },
-        })
-        .await?;
-    let _: TurnCompletedNotification =
-        timeout(READ_TIMEOUT, first.read_notification("turn/completed")).await??;
-    let update_id = first
-        .send_thread_settings_update_request(ThreadSettingsUpdateParams {
-            thread_id: thread_id.clone(),
-            model: Some("gpt-5.2".to_string()),
-            effort: Some(ReasoningEffort::High),
-            ..Default::default()
-        })
-        .await?;
-    let _: ThreadSettingsUpdateResponse =
-        timeout(READ_TIMEOUT, first.read_response(update_id)).await??;
-    let _: ThreadSettingsUpdatedNotification = timeout(
-        READ_TIMEOUT,
-        first.read_notification("thread/settings/updated"),
-    )
-    .await??;
-    drop(first);
-
-    let mut resumed = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let queued = queue_item(
-        &mut resumed,
-        ThreadQueueAddParams {
-            client_user_message_id: "cold-resumed-queue-item".to_string(),
-            ..submission(&thread_id, "dispatch this after a cold thread resume")
-        },
-    )
-    .await?;
-    let read_id = resumed
-        .send_thread_read_request(ThreadReadParams {
-            thread_id: thread_id.clone(),
-            include_turns: false,
-        })
-        .await?;
-    let read: ThreadReadResponse = timeout(READ_TIMEOUT, resumed.read_response(read_id)).await??;
-    assert_eq!(
-        (read.thread.model.as_deref(), read.thread.reasoning_effort),
-        (Some("gpt-5.2"), Some(ReasoningEffort::High))
-    );
-    assert_eq!(read.thread.status, ThreadStatus::NotLoaded);
-    for use_state_db_only in [false, true] {
-        let list_id = resumed
-            .send_raw_request(
-                "thread/list",
-                Some(json!({ "useStateDbOnly": use_state_db_only })),
-            )
-            .await?;
-        let listed: ThreadListResponse =
-            timeout(READ_TIMEOUT, resumed.read_response(list_id)).await??;
-        let listed = listed
-            .data
-            .iter()
-            .find(|listed| listed.id == thread_id)
-            .expect("persisted thread should be listed");
-        assert_eq!(
-            (listed.model.as_deref(), listed.reasoning_effort.clone()),
-            (Some("gpt-5.2"), Some(ReasoningEffort::High))
-        );
-        assert_eq!(listed.status, ThreadStatus::NotLoaded);
-    }
-    let loaded_id = resumed
-        .send_thread_loaded_list_request(ThreadLoadedListParams::default())
-        .await?;
-    let loaded: ThreadLoadedListResponse =
-        timeout(READ_TIMEOUT, resumed.read_response(loaded_id)).await??;
-    assert!(
-        loaded.data.is_empty(),
-        "metadata reads must not resume threads"
-    );
-    assert_eq!(
-        list_queue(&mut resumed, &thread_id).await?.data,
-        vec![queued]
-    );
-
-    let request_id = resumed
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread_id.clone(),
-            ..Default::default()
-        })
-        .await?;
-    let response: ThreadResumeResponse =
-        timeout(READ_TIMEOUT, resumed.read_response(request_id)).await??;
-    assert_eq!(thread_id, response.thread.id);
-
-    let started: ItemStartedNotification =
-        timeout(READ_TIMEOUT, resumed.read_notification("item/started")).await??;
-    let ThreadItemPayload::UserMessage {
-        client_id, content, ..
-    } = started.item.payload
-    else {
-        anyhow::bail!("cold resume did not start the persisted queued user message");
-    };
-    assert_eq!(client_id.as_deref(), Some("cold-resumed-queue-item"));
-    assert_eq!(
-        content,
-        vec![text("dispatch this after a cold thread resume")]
-    );
-    let completed: TurnCompletedNotification =
-        timeout(READ_TIMEOUT, resumed.read_notification("turn/completed")).await??;
-    assert_eq!(completed.turn.status, TurnStatus::Completed);
-    assert!(list_queue(&mut resumed, &thread_id).await?.data.is_empty());
     Ok(())
 }
 

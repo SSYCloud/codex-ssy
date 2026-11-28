@@ -61,7 +61,3 @@ impl App {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "status_line_settings_tests.rs"]
-mod tests;

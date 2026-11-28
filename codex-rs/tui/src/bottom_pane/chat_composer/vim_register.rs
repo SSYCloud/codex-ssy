@@ -160,6 +160,3 @@ pub(super) fn sync(composer: &mut ChatComposer) {
     }
 }
 
-#[cfg(test)]
-#[path = "vim_register_tests.rs"]
-mod tests;

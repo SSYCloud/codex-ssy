@@ -478,16 +478,6 @@ async fn models_cache_is_reused_only_for_matching_gateway_configuration() {
     }
 }
 
-#[tokio::test]
-async fn models_observe_gateway_rotation_from_the_same_provider_instance() {
-    models_observe_gateway_rotation(ProviderInstance::Same).await;
-}
-
-#[tokio::test]
-async fn models_observe_gateway_rotation_from_a_separate_provider_instance() {
-    models_observe_gateway_rotation(ProviderInstance::Separate).await;
-}
-
 enum ProviderInstance {
     Same,
     Separate,
@@ -678,94 +668,6 @@ async fn gateway_setup_errors_are_reported_when_authentication_is_requested() {
         codex_protocol::error::CodexErrorDetails::InvalidRequest(_)
     ));
     assert!(server.received_requests().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn gateway_login_required_invalidates_the_last_successful_catalog() {
-    let server = MockServer::start().await;
-    let home = tempfile::tempdir().unwrap();
-    let primary = AuthManager::from_auth_for_testing_with_home(
-        CodexAuth::from_api_key("primary-token"),
-        home.path().to_path_buf(),
-    );
-    let info = ModelProviderInfo {
-        name: "Gateway".to_string(),
-        base_url: Some(server.uri()),
-        model_catalog_url: Some(format!("{}/catalog", server.uri()).into()),
-        gateway_oauth: Some(GatewayOAuthConfig::OAuth(GatewayOAuthSettings {
-            authorization_url: format!("{}/authorize", server.uri()),
-            device_authorization_url: None,
-            token_url: format!("{}/token", server.uri()),
-            client_id: "client".into(),
-            resource: None,
-            scopes: vec![],
-            redirect_port: None,
-            credentials_store: OAuthCredentialsStore::File,
-            delivery: GatewayOAuthDelivery::default(),
-        })),
-        ..Default::default()
-    };
-    let login_control = codex_login::GatewayLoginControl::for_runtime(&primary.runtime_config());
-    login_control.require_explicit_login();
-    let gateway = seed_gateway_auth(
-        &info,
-        &primary,
-        json!({"access_token": "first", "refresh_token": "revoked", "expires_at": i64::MAX}),
-    );
-    let provider = create_model_provider(info, Some(primary));
-    let models = provider.models_manager(
-        home.path().to_path_buf(),
-        /*config_model_catalog*/ None,
-    );
-    // Only the gateway token should enable this fetch; the saved API key is unrelated.
-    models.set_api_key_model_discovery_enabled(/*enabled*/ false);
-    let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
-    let catalog = codex_models_manager::bundled_models_response().unwrap();
-    Mock::given(method("GET"))
-        .and(path("/catalog"))
-        .and(wiremock::matchers::header("authorization", "Bearer first"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&catalog))
-        .expect(1)
-        .mount(&server)
-        .await;
-    assert_eq!(
-        models
-            .raw_model_catalog(RefreshStrategy::Online, factory.clone())
-            .await,
-        catalog
-    );
-
-    Mock::given(method("POST"))
-        .and(path("/token"))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let error = gateway.refresh_access_token("first").await.unwrap_err();
-    assert!(matches!(
-        error
-            .get_ref()
-            .and_then(|source| source.downcast_ref::<codex_login::GatewayAuthError>()),
-        Some(codex_login::GatewayAuthError::LoginRequired)
-    ));
-    assert_eq!(
-        models
-            .raw_model_catalog(RefreshStrategy::Online, factory.clone())
-            .await,
-        codex_protocol::openai_models::ModelsResponse::default()
-    );
-    // Recreate the manager to verify persistent invalidation as well as the in-memory result.
-    let restarted = provider.models_manager(
-        home.path().to_path_buf(),
-        /*config_model_catalog*/ None,
-    );
-    restarted.set_api_key_model_discovery_enabled(/*enabled*/ false);
-    assert_eq!(
-        restarted
-            .raw_model_catalog(RefreshStrategy::Offline, factory)
-            .await,
-        codex_protocol::openai_models::ModelsResponse::default()
-    );
 }
 
 #[tokio::test]

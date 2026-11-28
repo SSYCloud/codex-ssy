@@ -22,7 +22,13 @@ use axum::routing::post;
 use codex_config::McpServerTransportConfig;
 use codex_core::config::ConfigBuilder;
 use codex_core::plugins_manager_for_config;
-use codex_exec_server_test_support::environment_manager_without_environments;
+fn environment_manager_without_environments() -> codex_exec_server::EnvironmentManager {
+    codex_exec_server::EnvironmentManager::without_environments(
+        codex_http_client::HttpClientFactory::new(
+            codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+        ),
+    )
+}
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_login::ExternalAuth;

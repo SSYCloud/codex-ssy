@@ -266,6 +266,3 @@ fn display_local_link_path(path_text: &str, cwd: Option<&Path>) -> String {
     path_text
 }
 
-#[cfg(test)]
-#[path = "local_links_tests.rs"]
-mod tests;

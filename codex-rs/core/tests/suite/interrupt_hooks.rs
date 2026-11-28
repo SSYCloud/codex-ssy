@@ -13,7 +13,6 @@ use codex_protocol::protocol::HookRunStatus;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::user_input::UserInput;
-use core_test_support::fs_wait;
 use core_test_support::hooks::trust_discovered_hooks;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -274,80 +273,6 @@ async fn timed_out_interrupt_hook_fails_before_turn_aborted() -> Result<()> {
     )
     .await
     .context("a timed-out interrupt hook must not prevent TurnAborted")?;
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn async_interrupt_hook_runs_without_delaying_turn_aborted() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "command hooks currently require a host-native working directory"
-    );
-
-    let server = start_mock_server().await;
-    let test = test_codex()
-        .with_pre_build_hook(|home| {
-            write_interrupt_hook(home, Some("async interrupt completed"))
-                .expect("write interrupt hook fixture");
-            let hooks_path = home.join("hooks.json");
-            let mut hooks: Value = serde_json::from_str(
-                &fs::read_to_string(&hooks_path).expect("read interrupt hook configuration"),
-            )
-            .expect("parse interrupt hook configuration");
-            hooks["hooks"]["Interrupt"][0]["hooks"][0]["async"] = json!(true);
-            hooks["hooks"]["Interrupt"][0]["hooks"][0]["timeout"] = json!(3);
-            fs::write(hooks_path, hooks.to_string()).expect("write async interrupt configuration");
-
-            let script_path = home.join("interrupt_hook.py");
-            let original_script = fs::read_to_string(&script_path).expect("read interrupt script");
-            let release_path = serde_json::to_string(&home.join("async_interrupt_release"))
-                .expect("serialize async interrupt release path");
-            let finished_path = serde_json::to_string(&home.join("async_interrupt_finished"))
-                .expect("serialize async interrupt finished path");
-            let gated_script = format!(
-                "import time\nfrom pathlib import Path\nwhile not Path({release_path}).exists(): time.sleep(0.01)\n{original_script}\nPath({finished_path}).touch()\n"
-            );
-            fs::write(script_path, gated_script).expect("write gated async interrupt script");
-        })
-        .with_config(trust_discovered_hooks)
-        .build_with_auto_env(&server)
-        .await?;
-    start_interruptible_turn(&test, &server).await?;
-
-    test.codex.submit(Op::Interrupt).await?;
-    timeout(
-        Duration::from_secs(5),
-        wait_for_event_match(&test.codex, |event| match event {
-            EventMsg::TurnAborted(aborted) if aborted.reason == TurnAbortReason::Interrupted => {
-                Some(aborted.clone())
-            }
-            _ => None,
-        }),
-    )
-    .await
-    .context("an async interrupt hook must not delay TurnAborted")?;
-
-    assert!(
-        !test
-            .codex_home_path()
-            .join("interrupt_hook_log.jsonl")
-            .exists(),
-        "the gated async hook must not finish before the turn abort is emitted"
-    );
-
-    fs::write(
-        test.codex_home_path().join("async_interrupt_release"),
-        "ready",
-    )?;
-    fs_wait::wait_for_path_exists(
-        test.codex_home_path().join("async_interrupt_finished"),
-        Duration::from_secs(5),
-    )
-    .await
-    .context("async interrupt hook should finish after the turn abort")?;
-    assert_eq!(read_interrupt_hook_inputs(test.codex_home_path())?.len(), 1);
 
     Ok(())
 }

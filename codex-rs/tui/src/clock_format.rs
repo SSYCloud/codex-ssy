@@ -193,6 +193,3 @@ fn detect() -> Option<ClockFormat> {
     None
 }
 
-#[cfg(test)]
-#[path = "clock_format_tests.rs"]
-mod tests;

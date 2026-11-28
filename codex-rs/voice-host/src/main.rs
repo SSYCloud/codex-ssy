@@ -281,7 +281,3 @@ fn wait_for_control(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;

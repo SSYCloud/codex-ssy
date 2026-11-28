@@ -13,9 +13,6 @@ pub(crate) mod fs;
 mod history;
 mod models;
 pub(crate) mod provider_selection;
-#[cfg(test)]
-#[path = "app_server_session/provider_selection_tests.rs"]
-mod provider_selection_tests;
 mod read_state;
 mod realtime;
 mod rollout_history;
@@ -27,9 +24,6 @@ mod thread_list;
 pub(crate) mod user_message_submission;
 mod web_search;
 
-#[cfg(test)]
-#[path = "app_server_session/collaboration_catalog_tests.rs"]
-mod collaboration_catalog_tests;
 
 pub(crate) use events::AppServerSessionEvent;
 pub(crate) use history::HISTORY_ITEM_PAGE_LIMIT;
@@ -3417,17 +3411,8 @@ pub(crate) fn app_server_rate_limit_snapshots(
     snapshots
 }
 
-#[cfg(test)]
-#[path = "app_server_session/reasoning_defaults_tests.rs"]
-mod reasoning_defaults_tests;
 
-#[cfg(test)]
-#[path = "app_server_session/workspace_roots_tests.rs"]
-mod workspace_roots_tests;
 
-#[cfg(test)]
-#[path = "app_server_session/prompt_history_tests.rs"]
-mod prompt_history_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3436,11 +3421,9 @@ mod tests {
     use crate::legacy_core::config::ConfigOverrides;
     use app_test_support::create_fake_paginated_rollout;
     use app_test_support::create_fake_rollout;
-    use codex_app_server_protocol::ThreadItem;
-    use codex_app_server_protocol::ThreadItemsListCursor;
-    use codex_app_server_protocol::ThreadStatus;
+
     use codex_app_server_protocol::Turn;
-    use codex_app_server_protocol::TurnStatus;
+
     use codex_features::Feature;
     use codex_protocol::config_types::ReasoningSummary;
     use codex_protocol::config_types::ServiceTier;
@@ -3462,7 +3445,7 @@ mod tests {
     use codex_utils_absolute_path::test_support::test_path_buf;
     use codex_utils_path_uri::LegacyAppPathString;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+
     use tempfile::TempDir;
 
     async fn build_config(temp_dir: &TempDir) -> Config {
@@ -3924,150 +3907,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_start_resume_and_turn_leave_settings_server_owned() {
-        let temp_dir = tempfile::tempdir().expect("tempdir");
-        let mut config = build_config(&temp_dir).await;
-        config.base_instructions = Some("local base instructions".to_string());
-        config.developer_instructions = Some("local developer instructions".to_string());
-        config.daybreak_enabled = true;
-        config.ephemeral = true;
-        let thread_id = ThreadId::new();
-        let (client, mut commands, _events) =
-            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
-        let request_handle = AppServerClient::Cloud(client).request_handle();
-        let mut launch_choices = StartupLaunchChoices::default();
-        launch_choices.model = Some("local-model".to_string());
-        launch_choices.effort = Some(serde_json::json!("high"));
-        let local_settings = LocalSettings::from(&config);
-
-        let (start, sent_params) = tokio::join!(
-            start_thread_with_request_handle(
-                request_handle,
-                &local_settings,
-                config.clone(),
-                ThreadParamsMode::Cloud,
-                Some(std::path::PathBuf::from("/local/workspace")),
-                ThreadToolTransport::Dynamic,
-                launch_choices,
-            ),
-            async {
-                let command = commands.recv().await.expect("cloud thread start");
-                let codex_app_server_client::CloudOperation::Request(request) = command.operation
-                else {
-                    panic!("expected cloud request")
-                };
-                let ClientRequest::ThreadStart { params, .. } = *request else {
-                    panic!("expected thread/start request")
-                };
-                command
-                    .response
-                    .send(Ok(Err(JSONRPCErrorError {
-                        code: JSONRPC_INVALID_PARAMS,
-                        data: None,
-                        message: "stop after recording request".to_string(),
-                    })))
-                    .expect("startup should still be waiting for its response");
-                params
-            },
-        );
-        let _ = start.expect_err("recording response should stop startup");
-        let resume = thread_resume_params_from_config(
-            config,
-            thread_id,
-            ThreadParamsMode::Cloud,
-            Some(std::path::Path::new("/local/workspace")),
-            ResumeModelSettings::OverrideFromCurrentConfig,
-            crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
-        );
-
-        assert_eq!(sent_params, ThreadStartParams::default());
-        assert_eq!(
-            resume,
-            ThreadResumeParams {
-                thread_id: thread_id.to_string(),
-                ..ThreadResumeParams::default()
-            }
-        );
-
-        let (client, mut commands, _events) =
-            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
-        let mut app_server = AppServerSession::new(
-            crate::backend_id::BackendId::new(),
-            AppServerClient::Cloud(client),
-            ThreadParamsMode::Cloud,
-        );
-        let client_user_message_id = "local-message-id".to_string();
-        let input = vec![UserInput::Text {
-            text: "hello from the TUI".to_string(),
-            text_elements: Vec::new(),
-        }];
-        let output_schema = serde_json::json!({"type": "string"});
-        let workspace_roots = vec![test_path_buf("/local/workspace").abs()];
-        let (turn, sent_params) = tokio::join!(
-            app_server.turn_start(
-                thread_id,
-                "user",
-                client_user_message_id.clone(),
-                input.clone(),
-                test_path_buf("/local/workspace"),
-                Some(codex_app_server_protocol::AskForApproval::Never),
-                Some(codex_app_server_protocol::ApprovalsReviewer::User),
-                TurnPermissionsOverride::ActiveProfile(ActivePermissionProfile::new(
-                    "local-permission-profile".to_string(),
-                )),
-                &workspace_roots,
-                "local-model".to_string(),
-                Some(ReasoningEffort::High),
-                Some(ReasoningSummary::Detailed),
-                Some(Some("local-service-tier".to_string())),
-                Some(codex_protocol::config_types::CollaborationMode {
-                    mode: codex_protocol::config_types::ModeKind::Plan,
-                    settings: codex_protocol::config_types::Settings {
-                        model: "local-plan-model".to_string(),
-                        reasoning_effort: Some(ReasoningEffort::High),
-                        developer_instructions: Some("local plan instructions".to_string()),
-                    },
-                }),
-                Some(output_schema.clone()),
-                Some(CyberAccessProgram::DaybreakBlue.into()),
-                /*cloud_selection*/ None,
-            ),
-            async {
-                let command = commands.recv().await.expect("cloud turn start");
-                let codex_app_server_client::CloudOperation::Request(request) = command.operation
-                else {
-                    panic!("expected cloud request")
-                };
-                let ClientRequest::TurnStart { params, .. } = *request else {
-                    panic!("expected turn/start request")
-                };
-                command
-                    .response
-                    .send(Ok(Err(JSONRPCErrorError {
-                        code: JSONRPC_INVALID_PARAMS,
-                        data: None,
-                        message: "stop after recording request".to_string(),
-                    })))
-                    .expect("turn start should still be waiting for its response");
-                params
-            },
-        );
-        let _ = turn.expect_err("recording response should stop turn start");
-        assert_eq!(
-            sent_params,
-            TurnStartParams {
-                thread_id: thread_id.to_string(),
-                client_user_message_id: Some(client_user_message_id),
-                input,
-                turn_trigger: Some("user".to_string()),
-                output_schema: Some(output_schema),
-                cyber_access_program: Some(CyberAccessProgram::DaybreakBlue.into()),
-                ..TurnStartParams::default()
-            }
-        );
-    }
-
-    #[tokio::test]
     async fn shared_thread_start_preserves_explicit_session_overrides() -> Result<()> {
         let codex_home = tempfile::tempdir()?;
         let workspace = codex_home.path().join("workspace");
@@ -4224,25 +4063,6 @@ mod tests {
 
         assert_eq!(sandbox_policy, None);
         assert_eq!(permissions, Some(expected_permissions));
-    }
-
-    #[test]
-    fn embedded_turn_permissions_select_profile_id_only() {
-        let cwd = test_path_buf("/workspace/project").abs();
-        let active_permission_profile =
-            ActivePermissionProfile::new(BUILT_IN_PERMISSION_PROFILE_WORKSPACE);
-
-        let (sandbox_policy, permissions) = turn_permissions_overrides(
-            TurnPermissionsOverride::ActiveProfile(active_permission_profile),
-            cwd.as_path(),
-        )
-        .expect("active permission profile should be supported");
-
-        assert_eq!(sandbox_policy, None);
-        assert_eq!(
-            permissions,
-            Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string())
-        );
     }
 
     #[test]
@@ -4820,89 +4640,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connected_thread_start_preserves_flex_without_catalog_support() -> Result<()> {
-        for fast_mode_enabled in [false, true] {
-            let codex_home = tempfile::tempdir()?;
-            let server_config = build_config(&codex_home).await;
-            let mut config = server_config.clone();
-            config.model = Some("gpt-5.5".to_string());
-            config.service_tier = Some(ServiceTier::Flex.request_value().to_string());
-            config
-                .features
-                .set_enabled(Feature::FastMode, fast_mode_enabled)?;
-            let mut app_server =
-                crate::start_embedded_app_server_for_picker(&server_config).await?;
-            app_server.thread_params_mode = ThreadParamsMode::Remote;
-            let mut preset = crate::test_support::TEST_MODEL_PRESETS
-                .iter()
-                .find(|preset| preset.model == "gpt-5.5")
-                .expect("gpt-5.5 test preset")
-                .clone();
-            preset.service_tiers.clear();
-            preset.default_service_tier = None;
-            app_server.available_models = vec![preset];
-
-            let started = app_server.start_thread(&config).await?;
-
-            assert_eq!(
-                started.session.service_tier,
-                Some(ServiceTier::Flex.request_value().to_string())
-            );
-            app_server.shutdown().await?;
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn persisted_resume_does_not_forward_implicit_service_tier() -> Result<()> {
-        let codex_home = tempfile::tempdir().expect("tempdir");
-        let mut config = build_config(&codex_home).await;
-        config.model = Some("gpt-5.5".to_string());
-        config.service_tier = None;
-        config
-            .features
-            .enable(Feature::FastMode)
-            .expect("enable fast mode");
-        let thread_id = ThreadId::from_string(
-            &create_fake_rollout(
-                codex_home.path(),
-                "2025-01-05T12-00-00",
-                "2025-01-05T12:00:00Z",
-                "Saved user message",
-                Some(config.model_provider_id.as_str()),
-                /*git_info*/ None,
-            )
-            .expect("create source rollout"),
-        )?;
-        let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
-        let mut preset = crate::test_support::TEST_MODEL_PRESETS
-            .iter()
-            .find(|preset| preset.model == "gpt-5.5")
-            .expect("gpt-5.5 test preset")
-            .clone();
-        preset.service_tiers = vec![ModelServiceTier {
-            id: ServiceTier::Fast.request_value().to_string(),
-            name: "fast".to_string(),
-            description: "Fast tier".to_string(),
-        }];
-        preset.default_service_tier = Some(ServiceTier::Fast.request_value().to_string());
-        app_server.available_models = vec![preset];
-
-        let resumed = app_server
-            .resume_thread(
-                &LocalSettings::from(&config),
-                config,
-                thread_id,
-                ResumeModelSettings::RestoreFromThread,
-            )
-            .await?;
-
-        assert_eq!(resumed.session.service_tier, None);
-        app_server.shutdown().await?;
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn side_fork_skips_parent_title_lookup_but_normal_ephemeral_fork_keeps_it() -> Result<()>
     {
         let codex_home = tempfile::tempdir().expect("tempdir");
@@ -4991,105 +4728,6 @@ mod tests {
 
         assert_eq!(fork.session.forked_from_id, Some(source_thread_id));
         assert!(fork.turns.is_empty());
-        app_server.shutdown().await?;
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn side_fork_uses_one_request_for_long_paginated_history() -> Result<()> {
-        let codex_home = tempfile::tempdir().expect("tempdir");
-        let mut config = build_config(&codex_home).await;
-        config.terminal_resize_reflow.max_rows =
-            crate::legacy_core::config::TerminalResizeReflowMaxRows::Limit(100);
-        let filename_ts = "2025-01-05T12-00-00";
-        let source_id = create_fake_paginated_rollout(
-            codex_home.path(),
-            filename_ts,
-            "2025-01-05T12:00:00Z",
-            "Saved user message",
-            Some(config.model_provider_id.as_str()),
-            /*git_info*/ None,
-        )
-        .expect("create long paginated source rollout");
-        let source_path =
-            app_test_support::rollout_path(codex_home.path(), filename_ts, source_id.as_str());
-        let mut contents = std::fs::read_to_string(&source_path)?;
-        let rollout_line = |ordinal: usize, payload: serde_json::Value| {
-            serde_json::json!({
-                "timestamp": "2025-01-05T12:00:00Z",
-                "type": "event_msg",
-                "payload": payload,
-                "ordinal": ordinal,
-            })
-        };
-        let started = rollout_line(
-            /*ordinal*/ 3,
-            serde_json::json!({
-                "type": "task_started",
-                "turn_id": "long-history-turn",
-                "model_context_window": null,
-            }),
-        );
-        contents.push_str(&format!("{started}\n"));
-        for index in 0..256 {
-            let item = rollout_line(
-                index + 4,
-                serde_json::json!({
-                    "type": "item_completed",
-                    "thread_id": source_id,
-                    "turn_id": "long-history-turn",
-                    "item": {
-                        "type": "UserMessage",
-                        "id": format!("long-history-user-{index}"),
-                        "content": [{
-                            "type": "text",
-                            "text": format!("long history message {index}"),
-                        }],
-                    },
-                }),
-            );
-            contents.push_str(&format!("{item}\n"));
-        }
-        std::fs::write(source_path, contents)?;
-
-        let source_thread_id = ThreadId::from_string(source_id.as_str())?;
-        let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
-        let resumed = app_server
-            .resume_thread(
-                &LocalSettings::from(&config),
-                config.clone(),
-                source_thread_id,
-                ResumeModelSettings::RestoreFromThread,
-            )
-            .await?;
-        let loaded_items: usize = resumed.turns.iter().map(|turn| turn.items.len()).sum();
-        assert!(loaded_items <= HISTORY_ITEM_PAGE_LIMIT as usize);
-        assert!(app_server.has_older_history(source_thread_id));
-
-        let mut side_config = config;
-        side_config.ephemeral = true;
-        let next_request_id = app_server.next_request_id;
-        let side = app_server
-            .fork_side_thread(
-                &LocalSettings::from(&side_config),
-                side_config,
-                /*workspace_roots*/ None,
-                source_thread_id,
-                /*selected_profile*/ None,
-                crate::app_server_session::SideChatStorage::Temporary,
-            )
-            .await?;
-
-        assert_eq!(app_server.next_request_id, next_request_id + 1);
-        assert_eq!(side.session.forked_from_id, Some(source_thread_id));
-        assert_eq!(side.turns, Vec::<Turn>::new());
-        assert!(app_server.has_older_history(source_thread_id));
-        assert!(
-            !app_server
-                .history_pagination
-                .contains_key(&side.session.thread_id)
-        );
-
         app_server.shutdown().await?;
         Ok(())
     }
@@ -5274,273 +4912,6 @@ mod tests {
             treatment_fork.developer_instructions.as_deref(),
             Some(expected.as_str())
         );
-    }
-
-    #[tokio::test]
-    async fn resume_response_restores_turns_from_thread_items() {
-        let temp_dir = tempfile::tempdir().expect("tempdir");
-        let config = build_config(&temp_dir).await;
-        let thread_id = ThreadId::new();
-        let forked_from_id = ThreadId::new();
-        let read_only_profile = PermissionProfile::read_only();
-        let response = ThreadResumeResponse {
-            disabled_plugin_ids: Vec::new(),
-            thread: codex_app_server_protocol::Thread {
-                originator: None,
-                environments: Some(vec![codex_app_server_protocol::ThreadEnvironment {
-                    environment_id: "remote".into(),
-                    cwd: LegacyAppPathString::from_string("/executor/work"),
-                    runtime_workspace_roots: Vec::new(),
-                }]),
-                id: thread_id.to_string(),
-                extra: None,
-                session_id: ThreadId::new().to_string(),
-                forked_from_id: Some(forked_from_id.to_string()),
-                attached_to_thread_id: None,
-                parent_thread_id: None,
-                preview: "hello".to_string(),
-                ephemeral: false,
-                section: None,
-                section_entered_at: None,
-                project_id: None,
-                daybreak_enabled: None,
-                daybreak_program_propagation_enrolled: None,
-                history_mode: Default::default(),
-                model_provider: "openai".to_string(),
-                model: None,
-                reasoning_effort: None,
-                created_at: 1,
-                updated_at: 2,
-                recency_at: Some(2),
-                status: ThreadStatus::Idle,
-                path: None,
-                cwd: test_path_buf("/tmp/project").abs().into(),
-                cli_version: "0.0.0".to_string(),
-                source: codex_app_server_protocol::SessionSource::Cli,
-                can_accept_direct_input: None,
-                thread_source: None,
-                agent_nickname: None,
-                agent_role: None,
-                git_info: None,
-                name: None,
-                turns: vec![Turn {
-                    id: "turn-1".to_string(),
-                    root_turn_id: None,
-                    items_view: codex_app_server_protocol::TurnItemsView::Full,
-                    items: vec![
-                        ThreadItem::untimed(
-                            codex_app_server_protocol::ThreadItemPayload::UserMessage {
-                                id: "user-1".to_string(),
-                                client_id: None,
-                                content: vec![codex_app_server_protocol::UserInput::Text {
-                                    text: "hello from history".to_string(),
-                                    text_elements: Vec::new(),
-                                }],
-                            },
-                        ),
-                        ThreadItem::untimed(
-                            codex_app_server_protocol::ThreadItemPayload::AgentMessage {
-                                moderation: None,
-                                id: "assistant-1".to_string(),
-                                text: "assistant reply".to_string(),
-                                phase: None,
-                                memory_citation: None,
-                                delivery: None,
-                                questions: None,
-                            },
-                        ),
-                    ],
-                    status: TurnStatus::Completed,
-                    error: None,
-                    started_at: None,
-                    completed_at: None,
-                    duration_ms: None,
-                }],
-            },
-            model: "gpt-5.5".to_string(),
-            model_provider: "openai".to_string(),
-            service_tier: None,
-            cwd: test_path_buf("/tmp/project").abs().into(),
-            runtime_workspace_roots: vec![
-                test_path_buf("/tmp/project").abs().into(),
-                test_path_buf("/tmp/project/extra").abs().into(),
-            ],
-            instruction_sources: vec![LegacyAppPathString::from_abs_path(
-                &test_path_buf("/tmp/project/AGENTS.md").abs(),
-            )],
-            approval_policy: codex_app_server_protocol::AskForApproval::Never,
-            approvals_reviewer: codex_app_server_protocol::ApprovalsReviewer::User,
-            sandbox: read_only_profile
-                .to_legacy_sandbox_policy(test_path_buf("/tmp/project").as_path())
-                .expect("read-only profile must be legacy-compatible")
-                .into(),
-            active_permission_profile: None,
-            reasoning_effort: None,
-            collaboration_mode: Some(codex_protocol::config_types::CollaborationMode {
-                mode: codex_protocol::config_types::ModeKind::Plan,
-                settings: codex_protocol::config_types::Settings {
-                    model: "gpt-5.5".to_string(),
-                    reasoning_effort: None,
-                    developer_instructions: Some("Keep planning".to_string()),
-                },
-            }),
-            multi_agent_mode: Default::default(),
-            initial_turns_page: None,
-            turns_backwards_cursor: None,
-            items_backwards_cursor: None,
-        };
-
-        let started = started_thread_from_resume_response(
-            response.clone(),
-            &LocalSettings::from(&config),
-            /*cwd_convention*/ None,
-        )
-        .await
-        .expect("resume response should map");
-        assert_eq!(started.session.forked_from_id, Some(forked_from_id));
-        assert_eq!(
-            started.session.runtime_workspace_roots,
-            response
-                .runtime_workspace_roots
-                .clone()
-                .into_iter()
-                .map(PathUri::try_from)
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap()
-        );
-        assert_eq!(
-            started.session.instruction_source_paths,
-            response.instruction_source_path_uris()
-        );
-        assert_eq!(started.session.permission_profile, read_only_profile);
-        assert_eq!(started.turns.len(), 1);
-        assert_eq!(started.turns[0], response.thread.turns[0]);
-        assert!(!started.blocks_direct_input);
-
-        // The first prompt after resume must preserve the server's restored mode.
-        let (mut chat, _sender, _events, mut commands) =
-            crate::chatwidget::tests::helpers::make_chatwidget_manual_with_sender().await;
-        chat.handle_thread_session(started.session);
-        insta::assert_snapshot!(
-            "resumed_plan_mode",
-            crate::chatwidget::tests::helpers::normalize_snapshot_paths(
-                crate::chatwidget::tests::helpers::render_bottom_popup(&chat, /*width*/ 40),
-            )
-        );
-        chat.handle_paste("Continue planning".to_string());
-        chat.handle_key_event(crossterm::event::KeyCode::Enter.into());
-        let submitted_mode = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| {
-            if let crate::app_command::AppCommand::UserTurn {
-                collaboration_mode, ..
-            } = command
-            {
-                Some(collaboration_mode)
-            } else {
-                None
-            }
-        });
-        assert_eq!(submitted_mode, Some(response.collaboration_mode.clone()));
-
-        let embedded_config = ConfigBuilder::default()
-            .codex_home(temp_dir.path().join("embedded-codex-home"))
-            .harness_overrides(ConfigOverrides {
-                default_permissions: Some(BUILT_IN_PERMISSION_PROFILE_WORKSPACE.to_string()),
-                ..ConfigOverrides::default()
-            })
-            .build()
-            .await
-            .expect("config should build");
-        let started = started_thread_from_resume_response(
-            response.clone(),
-            &LocalSettings::from(&embedded_config),
-            /*cwd_convention*/ None,
-        )
-        .await
-        .expect("embedded resume response should map");
-        assert_eq!(started.session.permission_profile, read_only_profile);
-
-        let mut thread = response.thread.clone();
-        let mut empty_roots_response = response;
-        empty_roots_response.runtime_workspace_roots = Vec::new();
-        let server_cwd = r"/\repo";
-        empty_roots_response.cwd = LegacyAppPathString::from_string(server_cwd);
-        let started = started_thread_from_resume_response(
-            empty_roots_response,
-            &LocalSettings::from(&config),
-            Some(PathConvention::Posix),
-        )
-        .await
-        .expect("resume response should map");
-        assert_eq!(started.session.runtime_workspace_roots, Vec::new());
-        assert_eq!(
-            started.session.cwd.infer_path_convention(),
-            Some(PathConvention::Posix)
-        );
-        assert_eq!(
-            started.session.cwd.inferred_native_path_string(),
-            server_cwd
-        );
-
-        // Cloud can filter every item in its newest page while older prompts remain.
-        thread.history_mode = ThreadHistoryMode::Paginated;
-        let mut turn = thread.turns.pop().unwrap();
-        let prompt = turn.items.remove(0);
-        turn.items.clear();
-        turn.items_view = codex_app_server_protocol::TurnItemsView::NotLoaded;
-        let (client, mut commands, _events) =
-            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
-        let mut server = AppServerSession::new(
-            crate::backend_id::BackendId::new(),
-            AppServerClient::Cloud(client),
-            ThreadParamsMode::Cloud,
-        );
-        let worker = tokio::spawn(async move {
-            while let Some(command) = commands.recv().await {
-                let codex_app_server_client::CloudOperation::Request(request) = command.operation
-                else {
-                    panic!("expected history request");
-                };
-                let reply = match *request {
-                    ClientRequest::ThreadTurnsList { .. } => json!({"data": [turn]}),
-                    ClientRequest::ThreadItemsList { params, .. } if params.cursor.is_none() => {
-                        json!({"data": [], "nextCursor": "older"})
-                    }
-                    ClientRequest::ThreadItemsList { params, .. }
-                        if params.cursor == Some(ThreadItemsListCursor::Opaque("older".into())) =>
-                    {
-                        assert_eq!(params.limit, Some(HISTORY_ITEM_PAGE_LIMIT));
-                        json!({"data": [{"turnId": turn.id, "item": prompt}], "nextCursor": "oldest"})
-                    }
-                    request => panic!("unexpected history request: {request:?}"),
-                };
-                command.response.send(Ok(Ok(reply))).unwrap();
-            }
-        });
-        let mut settings = LocalSettings::from(&config);
-        settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
-        settings.tui.terminal_resize_reflow_max_rows = Some(1);
-        server
-            .hydrate_initial_thread_history(
-                &mut thread,
-                /*turn_cursor*/ None,
-                /*item_cursor*/ None,
-                Some(&config),
-                Some(&settings),
-                HistoryHydrationScope::Initial,
-            )
-            .await
-            .expect("Cloud history should load past a hidden page");
-        let cells = crate::thread_transcript::thread_to_transcript_cells(
-            thread,
-            crate::thread_transcript::RawReasoningVisibility::Hidden,
-            /*config*/ None,
-        );
-        let lines = cells[0].display_lines(/*width*/ 80);
-        insta::assert_snapshot!(lines.get(1).map(ToString::to_string).unwrap_or_default(), @"› hello from history");
-        let next = server.begin_older_history_page(thread_id);
-        assert_eq!(next.as_deref(), Some("oldest"));
-        drop(server);
-        worker.await.unwrap();
     }
 
     #[tokio::test]

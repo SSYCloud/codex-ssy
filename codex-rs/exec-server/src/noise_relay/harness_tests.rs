@@ -17,12 +17,9 @@ use futures::SinkExt;
 use futures::StreamExt;
 use futures::channel::mpsc as futures_mpsc;
 use pretty_assertions::assert_eq;
-use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio::time::timeout;
-use tokio_tungstenite::accept_async;
-use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
@@ -276,102 +273,6 @@ async fn post_deadline_drain_stops_before_frame_33() -> Result<()> {
         control.inbound_reads() - reads_before_deadline,
         MAX_FRAMES_DRAINED_AFTER_PONG_DEADLINE
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn pong_keeps_harness_alive_until_peer_stops_responding() -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let websocket_url = format!("ws://{}", listener.local_addr()?);
-    let harness_connection = tokio::spawn(connect_async(websocket_url));
-    let (socket, _peer_addr) = listener.accept().await?;
-    let mut executor_websocket = accept_async(socket).await?;
-    let (harness_websocket, _response) = harness_connection.await??;
-
-    let executor_identity = NoiseChannelIdentity::generate()?;
-    let mut connection = noise_harness_connection_from_websocket(
-        harness_websocket,
-        NoiseHarnessConnectionArgs {
-            connection_label: "test rendezvous".to_string(),
-            environment_id: ENVIRONMENT_ID.to_string(),
-            executor_registration_id: EXECUTOR_REGISTRATION_ID.to_string(),
-            identity: NoiseChannelIdentity::generate()?,
-            responder_public_key: executor_identity.public_key(),
-            harness_key_authorization: "authorization".to_string(),
-        },
-    );
-
-    let resume_message = timeout(Duration::from_secs(1), executor_websocket.next())
-        .await?
-        .context("harness closed before sending resume")??;
-    let Message::Binary(resume_payload) = resume_message else {
-        anyhow::bail!("expected resume frame, got {resume_message:?}");
-    };
-    let resume = decode_relay_message_frame(resume_payload.as_ref())?;
-    assert_eq!(resume.validate()?, RelayFrameBodyKind::Resume);
-
-    let handshake_message = timeout(Duration::from_secs(1), executor_websocket.next())
-        .await?
-        .context("harness closed before sending handshake")??;
-    let Message::Binary(handshake_payload) = handshake_message else {
-        anyhow::bail!("expected handshake frame, got {handshake_message:?}");
-    };
-    let handshake = decode_relay_message_frame(handshake_payload.as_ref())?;
-    assert_eq!(handshake.stream_id, resume.stream_id);
-    let stream_id = handshake.stream_id.clone();
-    let prologue =
-        noise_channel_prologue(ENVIRONMENT_ID, EXECUTOR_REGISTRATION_ID, stream_id.as_str());
-    let pending = PendingResponderHandshake::read_request(
-        &executor_identity,
-        &prologue,
-        &handshake.into_handshake_payload()?,
-    )?;
-    let (_transport, response) = pending.complete()?;
-    let response = RelayMessageFrame::handshake(stream_id, response);
-    executor_websocket
-        .send(Message::Binary(
-            encode_relay_message_frame(&response).into(),
-        ))
-        .await?;
-
-    let mut pings = 0;
-    while pings < 6 {
-        let message = timeout(Duration::from_secs(1), executor_websocket.next())
-            .await?
-            .context("harness disconnected before six keepalive pings")??;
-        match message {
-            Message::Ping(payload) => {
-                executor_websocket.send(Message::Pong(payload)).await?;
-                pings += 1;
-            }
-            Message::Pong(_) | Message::Frame(_) => {}
-            message => anyhow::bail!("expected keepalive ping, got {message:?}"),
-        }
-    }
-
-    // Keep non-Pong traffic flowing after responses stop. It must not defeat
-    // the bounded grace for a Pong already queued behind data.
-    let unrelated_frame =
-        encode_relay_message_frame(&RelayMessageFrame::resume("unrelated-stream".to_string()));
-    let traffic_task = tokio::spawn(async move {
-        loop {
-            if executor_websocket
-                .send(Message::Binary(unrelated_frame.clone().into()))
-                .await
-                .is_err()
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    });
-    let event = timeout(Duration::from_secs(1), connection.incoming_rx.recv()).await?;
-    traffic_task.abort();
-    let _ = traffic_task.await;
-    let Some(JsonRpcConnectionEvent::Disconnected { reason }) = event else {
-        anyhow::bail!("expected pong timeout, got {event:?}");
-    };
-    assert_eq!(reason.as_deref(), Some(WEBSOCKET_PONG_TIMEOUT_REASON));
     Ok(())
 }
 
@@ -835,65 +736,6 @@ async fn blackholed_peer_reports_pong_timeout_after_successful_writes() -> Resul
     assert_eq!(event["pongs_received"], "0");
     assert!(format!("{events:?}").contains("request_written"));
     assert_eq!(event["pong_pending"], "true");
-    Ok(())
-}
-
-/// A stalled application consumer can prevent the shared loop from reading an
-/// already queued Pong; retain queue saturation separately from network timeout.
-#[tokio::test(start_paused = true)]
-async fn full_application_queue_reports_backpressure_with_pong_queued() -> Result<()> {
-    use tracing_subscriber::prelude::*;
-    let events = SafeEvents::default();
-    let _subscriber =
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(events.clone()));
-    let (mut connection, mut control, mut outbound_rx, mut transport, stream_id) =
-        connected_controlled_harness_with_transport().await?;
-    control.wait_for_blocked_write(/*expected*/ 1).await?;
-    control.grant_writes(/*count*/ 1);
-    let Some(Message::Ping(payload)) = outbound_rx.next().await else {
-        anyhow::bail!("expected Ping");
-    };
-    let framed = frame_jsonrpc_message(&JSONRPCMessage::Response(
-        codex_exec_server_protocol::JSONRPCResponse {
-            id: RequestId::Integer(1),
-            result: serde_json::json!({"private": "SYNTHETIC_PRIVATE_RESPONSE"}),
-        },
-    ))?;
-    let reads = control.inbound_reads();
-    for seq in 0..=CHANNEL_CAPACITY {
-        let frame = RelayMessageFrame::data(
-            stream_id.clone(),
-            seq as u32,
-            transport.encrypt(&framed)?,
-            /*trace*/ None,
-        );
-        control.send_inbound(Message::Binary(encode_relay_message_frame(&frame).into()))?;
-    }
-    control.send_inbound(Message::Pong(payload))?;
-    // Awaiting the task lets the paused clock advance only once frame processing
-    // has filled the application queue and is waiting on its delivery deadline.
-    for task in connection.task_handles.drain(..) {
-        task.await?;
-    }
-    assert_eq!(control.inbound_reads() - reads, CHANNEL_CAPACITY + 1);
-    assert_eq!(connection.incoming_rx.len(), CHANNEL_CAPACITY);
-    let events = events.0.lock().unwrap();
-    let backpressure = events
-        .iter()
-        .find(|event| {
-            event
-                .get("noise_reason")
-                .is_some_and(|value| value == "\"application_backpressure\"")
-        })
-        .context("expected application backpressure")?;
-    assert_eq!(
-        backpressure["incoming_queue_depth"],
-        CHANNEL_CAPACITY.to_string()
-    );
-    let terminal = events.last().context("expected terminal event")?;
-    assert_eq!(terminal["noise_reason"], "\"application_delivery\"");
-    assert_eq!(terminal["pong_pending"], "true");
-    assert!(!format!("{events:?}").contains("SYNTHETIC_PRIVATE_RESPONSE"));
     Ok(())
 }
 

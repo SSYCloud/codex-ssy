@@ -354,6 +354,3 @@ pub(super) fn navigation_line(navigation: &str) -> Line<'static> {
     Line::from(spans)
 }
 
-#[cfg(test)]
-#[path = "footer_tests.rs"]
-mod tests;

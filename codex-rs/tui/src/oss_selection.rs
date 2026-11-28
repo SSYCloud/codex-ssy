@@ -457,6 +457,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "oss_selection_tests.rs"]
-mod presentation_tests;

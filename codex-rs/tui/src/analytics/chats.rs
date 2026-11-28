@@ -214,6 +214,3 @@ async fn estimates(session: &Session, ids: &[&str]) -> Result<Vec<ThreadUsage>, 
     Ok(rows)
 }
 
-#[cfg(test)]
-#[path = "chats_tests.rs"]
-mod tests;

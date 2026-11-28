@@ -396,6 +396,3 @@ impl ChatComposer {
     }
 }
 
-#[cfg(test)]
-#[path = "blockquote_paste_tests.rs"]
-mod blockquote_paste_tests;

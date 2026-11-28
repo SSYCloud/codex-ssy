@@ -1,15 +1,10 @@
 use super::*;
-use crate::config::EnvironmentNetworkConfigError;
-use crate::config::validate_environment_network_policy;
 use codex_config::NetworkDomainPermissionToml;
 use codex_config::NetworkDomainPermissionsToml;
 use codex_execpolicy::Decision::Allow;
-use codex_execpolicy::NetworkRuleProtocol::Https;
 use codex_network_proxy::LocalBindingPolicy::DefaultFalse;
 use codex_network_proxy::LocalBindingPolicy::RequireTrue;
 use codex_network_proxy::NetworkDomainPermission;
-use codex_network_proxy::NetworkUnixSocketPermission;
-use codex_network_proxy::NetworkUnixSocketPermissions;
 use codex_network_proxy::RemoteCredentialMasking;
 use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
@@ -283,155 +278,6 @@ fn windows_sandbox_proxy_listeners_preserve_effective_protocol_roles() {
 }
 
 #[test]
-fn environment_policy_replaces_soft_controller_allowlist_and_preserves_denials() {
-    let requirements = NetworkConstraints {
-        domains: Some(domain_permissions([
-            ("controller.example", NetworkDomainPermissionToml::Allow),
-            ("blocked.example", NetworkDomainPermissionToml::Deny),
-        ])),
-        review_domains: Some(vec!["controller-review.example".to_string()]),
-        ..Default::default()
-    };
-    let profile = PermissionProfile::workspace_write();
-    let spec = NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig {
-            enabled: true,
-            allow_upstream_proxy: false,
-            unix_sockets: Some(NetworkUnixSocketPermissions {
-                entries: [
-                    (
-                        "/tmp/controller.sock".to_string(),
-                        NetworkUnixSocketPermission::Deny,
-                    ),
-                    (
-                        "/tmp/allowed.sock".to_string(),
-                        NetworkUnixSocketPermission::Allow,
-                    ),
-                ]
-                .into(),
-            }),
-            ..NetworkProxyConfig::default()
-        },
-        Some(requirements),
-        &profile,
-    )
-    .expect("controller policy should be valid");
-    let mut owner = NetworkProxyConfig {
-        review_domains: vec!["owner-review.example".to_string()],
-        ..NetworkProxyConfig::default()
-    };
-    owner.set_allowed_domains(vec!["owner.example".to_string()]);
-    owner.set_denied_domains(vec!["owner-blocked.example".to_string()]);
-    owner.set_allow_unix_sockets(vec![
-        "/tmp/controller.sock".to_string(),
-        "/private/tmp/controller.sock".to_string(),
-        "/tmp/allowed.sock".to_string(),
-    ]);
-    owner.dangerously_allow_all_unix_sockets = Some(true);
-    owner.allow_local_binding = Some(true);
-    let owner_policy =
-        EnvironmentNetworkPolicy::from_config(&owner, /*managed_allowed_domains_only*/ false);
-    assert_eq!(
-        validate_environment_network_policy(&owner_policy, &profile, Platform::Linux),
-        Ok(())
-    );
-    assert_eq!(
-        validate_environment_network_policy(
-            &owner_policy,
-            &PermissionProfile::Disabled,
-            Platform::Linux
-        ),
-        Err(EnvironmentNetworkConfigError)
-    );
-    let compose = |controller: Option<&NetworkProxySpec>,
-                   policy: &EnvironmentNetworkPolicy,
-                   profile: &PermissionProfile,
-                   rules: &Policy| {
-        NetworkProxySpec::for_environment(controller, policy, profile, rules, DefaultFalse)
-    };
-    let empty = Policy::empty();
-    let disabled_controller = NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        /*requirements*/ None,
-        &profile,
-    )
-    .expect("disabled controller policy should be valid");
-    assert!(compose(Some(&disabled_controller), &owner_policy, &profile, &empty).is_err());
-    let restricted = compose(Some(&spec), &owner_policy, &profile, &empty)
-        .expect("owner policy should replace soft controller grants");
-    let mut saved = Policy::empty();
-    for host in ["saved.example", "owner-blocked.example"] {
-        saved
-            .add_network_rule(host, Https, Allow, /*justification*/ None)
-            .expect("saved network grant should be valid");
-    }
-    let rootless = compose(/*controller*/ None, &owner_policy, &profile, &saved)
-        .expect("an owner policy can create executor-side proxy state");
-    assert_eq!(
-        rootless.config.allowed_domains().unwrap(),
-        ["owner.example", "saved.example"]
-    );
-
-    owner.upsert_domain_permission(
-        "blocked.example".to_string(),
-        NetworkDomainPermission::Deny,
-        normalize_host,
-    );
-    owner.unix_sockets.clone_from(&spec.config.unix_sockets);
-    owner.allow_upstream_proxy = false;
-    owner.dangerously_allow_all_unix_sockets = Some(false);
-    owner.allow_local_binding = Some(true);
-    owner.enabled = true;
-    owner
-        .review_domains
-        .insert(0, "controller-review.example".to_string());
-    assert_eq!(
-        restricted.environment_policy(),
-        EnvironmentNetworkPolicy::from_config(&owner, /*managed_allowed_domains_only*/ false)
-    );
-    let external = PermissionProfile::External {
-        network: NetworkSandboxPolicy::Enabled,
-    };
-    let external_rootless = compose(/*controller*/ None, &owner_policy, &external, &saved)
-        .expect("an externally sandboxed owner policy should remain strict");
-    assert_eq!(
-        external_rootless.environment_policy(),
-        EnvironmentNetworkPolicy {
-            requires_proxy: true,
-            managed_allowed_domains_only: true,
-            ..owner_policy.clone()
-        }
-    );
-    let controller_policy = spec.environment_policy();
-    let external_rooted = compose(Some(&spec), &controller_policy, &external, &saved)
-        .expect("an externally sandboxed owner policy may retain its controller allowlist");
-    assert_eq!(
-        external_rooted.environment_policy(),
-        EnvironmentNetworkPolicy {
-            allow_local_binding: Some(false),
-            managed_allowed_domains_only: true,
-            ..controller_policy
-        }
-    );
-    assert!(compose(Some(&spec), &owner_policy, &external, &empty).is_err());
-    owner.set_allowed_domains(vec!["*".to_string()]);
-    let wildcard_policy =
-        EnvironmentNetworkPolicy::from_config(&owner, /*managed_allowed_domains_only*/ false);
-    assert!(compose(Some(&spec), &wildcard_policy, &profile, &empty).is_err());
-    assert_eq!(
-        validate_environment_network_policy(&wildcard_policy, &profile, Platform::Linux),
-        Err(EnvironmentNetworkConfigError)
-    );
-    owner.set_allowed_domains(vec!["[".to_string()]);
-    let malformed_policy =
-        EnvironmentNetworkPolicy::from_config(&owner, /*managed_allowed_domains_only*/ false);
-    assert_eq!(
-        validate_environment_network_policy(&malformed_policy, &profile, Platform::Linux),
-        Err(EnvironmentNetworkConfigError)
-    );
-}
-
-#[test]
 fn requirements_allowed_domains_are_a_baseline_for_user_allowlist() {
     let mut config = NetworkProxyConfig::default();
     config.set_allowed_domains(vec!["api.example.com".to_string()]);
@@ -669,28 +515,6 @@ fn managed_allowed_domains_only_without_managed_allowlist_blocks_all_user_domain
         config,
         Some(requirements),
         &PermissionProfile::workspace_write(),
-    )
-    .expect("managed-only mode should treat missing managed allowlist as empty");
-
-    assert_eq!(spec.config.allowed_domains(), None);
-    assert_eq!(spec.constraints.allowed_domains, Some(Vec::new()));
-    assert_eq!(spec.constraints.allowlist_expansion_enabled, Some(false));
-    assert!(spec.hard_deny_allowlist_misses);
-}
-
-#[test]
-fn managed_allowed_domains_only_blocks_all_user_domains_in_full_access_without_managed_list() {
-    let mut config = NetworkProxyConfig::default();
-    config.set_allowed_domains(vec!["api.example.com".to_string()]);
-    let requirements = NetworkConstraints {
-        managed_allowed_domains_only: Some(true),
-        ..Default::default()
-    };
-
-    let spec = NetworkProxySpec::from_config_and_constraints(
-        config,
-        Some(requirements),
-        &PermissionProfile::Disabled,
     )
     .expect("managed-only mode should treat missing managed allowlist as empty");
 

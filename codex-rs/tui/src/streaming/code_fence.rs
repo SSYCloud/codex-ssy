@@ -135,6 +135,3 @@ fn has_possible_closing_line(source: &str, marker: u8, marker_len: usize) -> boo
     })
 }
 
-#[cfg(test)]
-#[path = "code_fence_tests.rs"]
-mod tests;

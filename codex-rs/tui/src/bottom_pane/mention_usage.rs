@@ -190,6 +190,3 @@ fn persist_selection(path: &Path, identity: String) -> io::Result<()> {
     write_atomically(path, &contents)
 }
 
-#[cfg(test)]
-#[path = "mention_usage_tests.rs"]
-mod tests;

@@ -342,7 +342,6 @@ fn patch_text_from_value(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-
 impl ToolExecutor<ToolInvocation> for ApplyPatchHandler {
     fn tool_name(&self) -> ToolName {
         ToolName::plain("apply_patch")

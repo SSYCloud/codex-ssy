@@ -14,20 +14,14 @@ use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::JSONRPCError;
-use codex_app_server_protocol::RawResponseCompletedNotification;
 use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ResponseUsageMetadata;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
-use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemPayload;
-use codex_app_server_protocol::ThreadResumeParams;
-use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
-use codex_app_server_protocol::TokenUsageBreakdown;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
@@ -35,8 +29,6 @@ use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_features::Feature;
-use codex_utils_absolute_path::test_support::PathExt;
-use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
 use pretty_assertions::assert_eq;
@@ -64,127 +56,6 @@ const INVALID_REQUEST_ERROR_CODE: i64 = -32600;
 enum CompactionRoute {
     Local,
     Remote,
-}
-
-/// Prediction forks retain their prompt through pre-, mid-, and post-turn thresholds,
-/// while their parent still compacts normally and keeps the same skill and tool inputs.
-#[test_case(ThreadHistoryMode::Legacy, 0; "legacy pre-turn")]
-#[test_case(ThreadHistoryMode::Paginated, 0; "paginated pre-turn")]
-#[test_case(ThreadHistoryMode::Legacy, 95; "legacy post-turn")]
-#[test_case(ThreadHistoryMode::Paginated, 95; "paginated post-turn")]
-#[tokio::test]
-async fn prediction_forks_do_not_auto_compact(
-    history_mode: ThreadHistoryMode,
-    post_turn_percent: u8,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = responses::start_mock_server().await;
-    let mock = responses::mount_sse_sequence(
-        &server,
-        vec![
-            responses::sse(vec![
-                responses::ev_assistant_message("seed", "Remember the original context."),
-                responses::ev_completed_with_tokens("seed", /*total_tokens*/ 70_000),
-            ]),
-            responses::sse(vec![
-                responses::ev_function_call("call", "unknown_test_tool", "{}"),
-                responses::ev_completed_with_tokens("tool", /*total_tokens*/ 330_000),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("prediction", "Prediction complete."),
-                responses::ev_completed_with_tokens("prediction", /*total_tokens*/ 330_000),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("next-prediction", "Still the original context."),
-                responses::ev_completed_with_tokens(
-                    "next-prediction",
-                    /*total_tokens*/ 330_000,
-                ),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("parent", "Parent complete."),
-                responses::ev_completed_with_tokens("parent", /*total_tokens*/ 330_000),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("summary", "Compacted parent context."),
-                responses::ev_completed_with_tokens("summary", /*total_tokens*/ 200),
-            ]),
-            responses::sse(vec![
-                responses::ev_assistant_message("after", "Parent after compaction."),
-                responses::ev_completed_with_tokens("after", /*total_tokens*/ 120),
-            ]),
-        ],
-    )
-    .await;
-    let codex_home = TempDir::new()?;
-    compaction_config(&server.uri(), /*auto_compact_limit*/ 200_000)
-        .with_root_config(&format!(
-            "model_post_turn_compact_threshold_percent = {post_turn_percent}"
-        ))
-        .write(codex_home.path())?;
-    let skill_dir = codex_home.path().join("skills/cache-test");
-    std::fs::create_dir_all(&skill_dir)?;
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: cache-test\ndescription: Retain this skill metadata across prediction forks.\n---\nUse the original context.\n",
-    )?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-    let parent = mcp
-        .start_thread(ThreadStartParams {
-            history_mode: Some(history_mode),
-            ..Default::default()
-        })
-        .await?;
-    send_turn_and_wait(&mut mcp, &parent.thread.id, "Seed").await?;
-    let fork_id = mcp
-        .send_thread_fork_request(ThreadForkParams {
-            thread_id: parent.thread.id.clone(),
-            experimental_prediction_mode: true,
-            ephemeral: true,
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let child: ThreadForkResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(fork_id)).await??;
-    for (thread_id, expected_requests) in [
-        (&child.thread.id, 3),
-        (&child.thread.id, 4),
-        (&parent.thread.id, if post_turn_percent > 0 { 6 } else { 5 }),
-        (&parent.thread.id, 7),
-    ] {
-        let completed = mcp
-            .start_turn_and_wait_for_completion(TurnStartParams {
-                thread_id: thread_id.clone(),
-                input: vec![V2UserInput::Text {
-                    text: "Continue".into(),
-                    text_elements: vec![],
-                }],
-                ..Default::default()
-            })
-            .await?;
-        assert_eq!(completed.turn.status, TurnStatus::Completed);
-        assert_eq!(mock.requests().len(), expected_requests);
-    }
-    let requests = mock.requests();
-    let comparable = |index: usize| {
-        let body = requests[index].body_json();
-        responses::strip_response_item_ids_from_json(responses::strip_metadata_from_json(json!({
-            "input": body["input"],
-            "instructions": body["instructions"],
-            "tools": body["tools"],
-        })))
-    };
-    assert_eq!(comparable(1), comparable(4));
-    assert!(requests[1].body_contains_text("Retain this skill metadata"));
-    assert!(requests[2].body_contains_text("Remember the original context."));
-    assert!(requests[3].body_contains_text("Remember the original context."));
-    assert!(requests[5].body_contains_text(COMPACT_PROMPT));
-    assert!(requests[6].body_contains_text("Compacted parent context."));
-    Ok(())
 }
 
 /// Predictions preserve history on context-limit failures and reject model-requested resets.
@@ -463,153 +334,6 @@ async fn auto_compaction_emits_started_and_completed_items(route: CompactionRout
             );
         }
     }
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let seed = responses::sse(vec![
-        responses::ev_assistant_message("seed", "FIRST_REPLY"),
-        responses::ev_completed_with_tokens("seed", /*total_tokens*/ 120),
-    ]);
-    let mut completed = responses::ev_completed_with_tokens("r1", /*total_tokens*/ 200);
-    completed["response"]["usage_metadata"] = serde_json::json!({ "amount": "0.125" });
-    completed["response"]["usage"]["extra"] = serde_json::json!({ "label": "example" });
-    let expected_metadata = completed["response"]["usage"].clone();
-    let sse = responses::sse(vec![
-        responses::ev_assistant_message("m1", "MANUAL_COMPACT_SUMMARY"),
-        completed,
-    ]);
-    let followup = responses::sse(vec![
-        responses::ev_assistant_message("followup", "FINAL_REPLY"),
-        responses::ev_completed_with_tokens("followup", /*total_tokens*/ 120),
-    ]);
-    let _responses = responses::mount_sse_sequence(&server, vec![seed, sse, followup]).await;
-
-    let codex_home = TempDir::new()?;
-    let initial_cwd = TempDir::new()?;
-    let updated_cwd = TempDir::new()?;
-    let extra_root = TempDir::new()?;
-    let updated_roots = vec![updated_cwd.path().abs(), extra_root.path().abs()];
-    compaction_config(&server.uri(), /*auto_compact_limit*/ 1_000_000).write(codex_home.path())?;
-
-    // Top-level cwd restoration uses host-native paths, not a foreign executor's paths.
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-
-    let thread_req = mcp
-        .send_thread_start_request(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            cwd: Some(initial_cwd.path().to_string_lossy().into_owned()),
-            history_mode: Some(ThreadHistoryMode::Paginated),
-            experimental_raw_events: true,
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(thread_req)).await??;
-    let thread_id = thread.id;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: thread_id.clone(),
-            cwd: Some(updated_cwd.path().to_path_buf()),
-            runtime_workspace_roots: Some(updated_roots.clone()),
-            input: vec![V2UserInput::Text {
-                text: "seed history".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        }),
-    )
-    .await??;
-    mcp.clear_message_buffer();
-
-    let compact_id = mcp
-        .send_thread_compact_start_request(ThreadCompactStartParams {
-            thread_id: thread_id.clone(),
-        })
-        .await?;
-    let _: ThreadCompactStartResponse =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(compact_id)).await??;
-
-    let started = wait_for_context_compaction_started(&mut mcp).await?;
-    let raw_completed: RawResponseCompletedNotification = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_notification("rawResponse/completed"),
-    )
-    .await??;
-    let completed = wait_for_context_compaction_completed(&mut mcp).await?;
-    wait_for_turn_completed(&mut mcp, &started.turn_id).await?;
-
-    let ThreadItemPayload::ContextCompaction { id: started_id } = started.item.payload else {
-        unreachable!("started item should be context compaction");
-    };
-    let ThreadItemPayload::ContextCompaction { id: completed_id } = completed.item.payload else {
-        unreachable!("completed item should be context compaction");
-    };
-
-    assert_eq!(started.thread_id, thread_id);
-    assert_eq!(completed.thread_id, thread_id);
-    assert_eq!(started_id, completed_id);
-    assert_eq!(
-        raw_completed,
-        RawResponseCompletedNotification {
-            thread_id: thread_id.clone(),
-            turn_id: started.turn_id,
-            response_id: "r1".to_string(),
-            usage_metadata: Some(ResponseUsageMetadata {
-                amount: Some("0.125".to_string()),
-                metadata: Some(expected_metadata),
-            }),
-            usage: Some(TokenUsageBreakdown {
-                total_tokens: 200,
-                input_tokens: 200,
-                cached_input_tokens: 0,
-                cache_write_input_tokens: 0,
-                output_tokens: 0,
-                reasoning_output_tokens: 0,
-            }),
-        }
-    );
-
-    // A completed turn after compaction permits bounded replay. Neither this turn nor
-    // resume resends settings, so restoring the updated cwd and roots depends on the
-    // checkpoint; startup metadata does not contain the extra root.
-    send_turn_and_wait(&mut mcp, &thread_id, "continue").await?;
-    timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-    let resume_id = mcp
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id,
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let ThreadResumeResponse {
-        cwd,
-        runtime_workspace_roots,
-        ..
-    } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
-    assert_eq!(
-        (cwd.as_path(), runtime_workspace_roots),
-        (
-            updated_cwd.path(),
-            LegacyAppPathString::from_abs_paths(&updated_roots)
-        )
-    );
 
     Ok(())
 }

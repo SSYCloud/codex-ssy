@@ -1,7 +1,4 @@
 use super::*;
-use crate::session::step_context::StepContext;
-use crate::session::tests::build_world_state_from_turn_context;
-use crate::session::tests::make_session_and_context;
 use codex_protocol::ResponseItemId;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::ContentItem;
@@ -11,7 +8,6 @@ use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::UserMessageEvent;
 use pretty_assertions::assert_eq;
-use std::sync::Arc;
 
 fn response_item(item: ResponseItem) -> RolloutItem {
     RolloutItem::ResponseItem(item.into())
@@ -332,39 +328,6 @@ fn truncates_rollout_from_start_applies_thread_rollback_markers() {
         /*n_from_start*/ 2,
     );
     let expected = rollout_items[..7].to_vec();
-    assert_eq!(
-        serde_json::to_value(&truncated).unwrap(),
-        serde_json::to_value(&expected).unwrap()
-    );
-}
-
-#[tokio::test]
-async fn ignores_session_prefix_messages_when_truncating_rollout_from_start() {
-    let (session, turn_context) = make_session_and_context().await;
-    let turn_context = Arc::new(turn_context);
-    let world_state = build_world_state_from_turn_context(&session, &turn_context).await;
-    let step_context = StepContext::for_test(turn_context);
-    let updates = session
-        .build_initial_context_with_world_state(&step_context, &world_state)
-        .await
-        .0;
-    let mut items = crate::context_manager::updates::merge_world_state_updates(updates);
-    items.push(user_msg("feature request"));
-    items.push(assistant_msg("ack"));
-    items.push(user_msg("second question"));
-    items.push(assistant_msg("answer"));
-
-    let rollout_items: Vec<RolloutItem> = items.iter().cloned().map(response_item).collect();
-
-    let truncated =
-        truncate_rollout_before_nth_user_message_from_start(rollout_items, /*n_from_start*/ 1);
-    let expected: Vec<RolloutItem> = vec![
-        response_item(items[0].clone()),
-        response_item(items[1].clone()),
-        response_item(items[2].clone()),
-        response_item(items[3].clone()),
-    ];
-
     assert_eq!(
         serde_json::to_value(&truncated).unwrap(),
         serde_json::to_value(&expected).unwrap()

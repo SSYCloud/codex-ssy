@@ -4,7 +4,6 @@
 //! `OPENAI_API_KEY`.
 
 use assert_cmd::prelude::*;
-use predicates::prelude::*;
 use std::process::Command;
 use std::process::Stdio;
 use tempfile::TempDir;
@@ -112,41 +111,4 @@ fn run_live(prompt: &str) -> (assert_cmd::assert::Assert, TempDir) {
     };
 
     (output.assert(), dir)
-}
-
-#[ignore]
-#[test]
-fn live_create_file_hello_txt() {
-    if std::env::var("OPENAI_API_KEY").is_err() {
-        eprintln!("skipping live_create_file_hello_txt – OPENAI_API_KEY not set");
-        return;
-    }
-
-    let (assert, dir) = run_live(
-        "Use the shell tool with the apply_patch command to create a file named hello.txt containing the text 'hello'.",
-    );
-
-    assert.success();
-
-    let path = dir.path().join("hello.txt");
-    assert!(path.exists(), "hello.txt was not created by the model");
-
-    let contents = std::fs::read_to_string(path).unwrap();
-
-    assert_eq!(contents.trim(), "hello");
-}
-
-#[ignore]
-#[test]
-fn live_print_working_directory() {
-    if std::env::var("OPENAI_API_KEY").is_err() {
-        eprintln!("skipping live_print_working_directory – OPENAI_API_KEY not set");
-        return;
-    }
-
-    let (assert, dir) = run_live("Print the current working directory using the shell function.");
-
-    assert
-        .success()
-        .stdout(predicate::str::contains(dir.path().to_string_lossy()));
 }

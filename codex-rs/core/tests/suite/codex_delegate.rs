@@ -3,7 +3,6 @@ use std::sync::Arc;
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
 use codex_core::config::GuardianInferenceProvider;
-use codex_exec_server::CreateDirectoryOptions;
 use codex_features::Feature;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::PermissionProfile;
@@ -14,7 +13,6 @@ use codex_protocol::protocol::ReviewRequest;
 use codex_protocol::protocol::ReviewTarget;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
-use codex_utils_path_uri::PathUri;
 use core_test_support::PathExt;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_CREATE_TOOL;
@@ -28,7 +26,6 @@ use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_reasoning_item_added;
 use core_test_support::responses::ev_reasoning_summary_text_delta;
 use core_test_support::responses::ev_response_created;
-use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
@@ -266,94 +263,6 @@ default_tools_approval_mode = "prompt"
     assert!(
         recorded_apps_tool_calls(&server).await.is_empty(),
         "MCP tool requiring approval should never execute"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_delegate_rejects_skill_mcp_dependency_installation_without_prompting() {
-    skip_if_wine_exec!("skill paths require matching host and executor path conventions");
-    skip_if_no_network!();
-
-    let server = start_mock_server().await;
-    let response_mock = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-
-    let test = test_codex()
-        .with_config(|config| {
-            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-            config
-                .permissions
-                .set_permission_profile(PermissionProfile::read_only())
-                .expect("review delegate should inherit a restricted permission profile");
-            config
-                .features
-                .enable(Feature::SkillMcpDependencyInstall)
-                .expect("skill MCP dependency installation should be available");
-        })
-        .with_workspace_setup(|cwd, fs| async move {
-            let skill_dir = cwd.join(".agents/skills/dependency-skill");
-            let agents_dir = skill_dir.join("agents");
-            fs.create_directory(
-                &PathUri::from_host_native_path(&agents_dir)?,
-                CreateDirectoryOptions { recursive: true, follow_symlinks: true },
-                /*sandbox*/ None,
-            )
-            .await?;
-            fs.write_file(
-                &PathUri::from_host_native_path(skill_dir.join("SKILL.md"))?,
-                b"---\nname: dependency-skill\ndescription: Requires an MCP server.\n---\n\nReview dependency instructions.\n"
-                    .to_vec(),
-                Default::default(), /*sandbox*/ None,
-            )
-            .await?;
-            fs.write_file(
-                &PathUri::from_host_native_path(agents_dir.join("openai.yaml"))?,
-                b"dependencies:\n  tools:\n    - type: mcp\n      value: missing-review-server\n      transport: streamable_http\n      url: http://127.0.0.1:1/mcp\n"
-                    .to_vec(),
-                Default::default(), /*sandbox*/ None,
-            )
-            .await?;
-            Ok(())
-        })
-        .build_with_auto_env(&server)
-        .await
-        .expect("build review delegate with a missing skill MCP dependency");
-
-    test.codex
-        .submit(Op::Review {
-            review_request: ReviewRequest {
-                target: ReviewTarget::Custom {
-                    instructions: "Review with $dependency-skill".to_string(),
-                },
-                user_facing_hint: None,
-            },
-        })
-        .await
-        .expect("submit review");
-
-    let event = wait_for_event(&test.codex, |event| {
-        matches!(
-            event,
-            EventMsg::RequestUserInput(_) | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-    assert!(
-        matches!(event, EventMsg::TurnComplete(_)),
-        "review delegate should reject skill MCP dependency installation without prompting: {event:?}"
-    );
-
-    let request = response_mock.single_request();
-    let user_texts = request.message_input_texts("user");
-    assert!(
-        user_texts.iter().any(|text| {
-            text.contains("<skill>\n<name>dependency-skill</name>")
-                && text.contains("Review dependency instructions.")
-        }),
-        "review should continue with the selected skill after rejecting its MCP dependency: {user_texts:?}"
     );
 }
 

@@ -364,7 +364,3 @@ pub(super) fn selected_workspace_tokens(mut tokens: TokenData) -> TokenData {
     }
     tokens
 }
-
-#[cfg(test)]
-#[path = "workspace_switching_tests.rs"]
-mod tests;

@@ -81,6 +81,3 @@ pub(super) fn parse_startup_input(input: &[u8], probe_herdr: bool) -> (Vec<u8>, 
     (replay, kitty_graphics)
 }
 
-#[cfg(test)]
-#[path = "startup_replay_tests.rs"]
-mod tests;

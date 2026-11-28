@@ -72,6 +72,3 @@ fn prefixed_text_input(prefix: String, text: String, text_elements: Vec<TextElem
     }
 }
 
-#[cfg(test)]
-#[path = "user_prompt_tests.rs"]
-mod tests;

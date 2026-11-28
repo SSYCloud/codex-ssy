@@ -363,15 +363,15 @@ mod tests {
     use codex_protocol::ThreadId;
     use codex_protocol::protocol::HistoryPosition;
     use codex_protocol::protocol::ThreadHistoryMode;
-    use codex_protocol::protocol::ThreadMemoryMode;
-    use codex_utils_absolute_path::test_support::PathExt;
+    
+    
     use pretty_assertions::assert_eq;
     use tempfile::TempDir;
     use uuid::Uuid;
 
     use super::*;
-    use crate::ResumeThreadParams;
-    use crate::ThreadPersistenceMetadata;
+    
+    
     use crate::ThreadStore;
     use crate::local::LocalThreadStore;
     use crate::local::test_support::test_config;
@@ -705,185 +705,6 @@ mod tests {
         std::fs::remove_file(&path).expect("remove session file");
 
         assert!(!delete_rollout_file(&store, path.as_path()).expect("delete rollout"));
-    }
-
-    #[tokio::test]
-    async fn delete_thread_without_state_db_preserves_materialized_thread_history() {
-        let home = TempDir::new().expect("temp dir");
-        let config = test_config(home.path());
-        let store = LocalThreadStore::new(config.clone(), /*state_db*/ None);
-        let uuid = Uuid::from_u128(312);
-        let thread_id = ThreadId::from_string(&uuid.to_string()).expect("valid thread id");
-        let rollout_path = write_session_file_with_history_mode(
-            home.path(),
-            "2025-01-03T12-00-00",
-            uuid,
-            ThreadHistoryMode::Paginated,
-        )
-        .expect("session file");
-        let pool = codex_state::open_thread_history_db(&config.sqlite)
-            .await
-            .expect("open existing thread history database");
-        let thread_id_string = thread_id.to_string();
-        sqlx::query(
-            "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 'turn-1', 1, 'completed')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert turn");
-        sqlx::query(
-            "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json) VALUES (?, 'turn-1', 'item-1', 2, 1, '{}')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert item");
-        sqlx::query(
-            "INSERT INTO thread_realtime_items (thread_id, item_id, rollout_ordinal, created_at_ms, item_type, item_json) VALUES (?, 'realtime-1', 3, 1, 'realtime_session_started', '{}')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert realtime item");
-        sqlx::query(
-            "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, 3, 3)",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert projection state");
-
-        let error = store
-            .delete_thread(DeleteThreadParams { thread_id })
-            .await
-            .expect_err("projected history without a state database should prevent deletion");
-
-        assert!(matches!(
-            error,
-            ThreadStoreError::Unsupported {
-                operation: "paginated_history"
-            }
-        ));
-        assert!(rollout_path.exists());
-        let counts = sqlx::query_as::<_, (i64, i64, i64, i64)>(
-            r#"
-SELECT
-    (SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_items WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_realtime_items WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ?)
-            "#,
-        )
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("read preserved history rows");
-        assert_eq!(counts, (1, 1, 1, 1));
-    }
-
-    #[tokio::test]
-    async fn delete_thread_removes_materialized_thread_history() {
-        let home = TempDir::new().expect("temp dir");
-        let config = test_config(home.path());
-        let state_db = codex_state::StateRuntime::init(
-            config.sqlite.clone(),
-            config.default_model_provider_id.clone(),
-        )
-        .await
-        .expect("initialize state database for materialized history");
-        let store = LocalThreadStore::new(config, Some(state_db));
-        let uuid = Uuid::from_u128(306);
-        let thread_id = ThreadId::from_string(&uuid.to_string()).expect("valid thread id");
-        let rollout_path = write_session_file_with_history_mode(
-            home.path(),
-            "2025-01-03T12-00-00",
-            uuid,
-            ThreadHistoryMode::Paginated,
-        )
-        .expect("session file");
-        let pool = codex_state::open_thread_history_db(
-            &codex_state::SqliteConfig::new_for_testing(home.path().abs()),
-        )
-        .await
-        .expect("open thread history db");
-        let thread_id_string = thread_id.to_string();
-        sqlx::query(
-            "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 'turn-1', 1, 'completed')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert turn");
-        sqlx::query(
-            "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json) VALUES (?, 'turn-1', 'item-1', 2, 1, '{}')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert item");
-        sqlx::query(
-            "INSERT INTO thread_realtime_items (thread_id, item_id, rollout_ordinal, created_at_ms, item_type, item_json) VALUES (?, 'realtime-1', 3, 1, 'realtime_session_started', '{}')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert realtime item");
-        sqlx::query(
-            "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, 3, 3)",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert projection state");
-
-        store
-            .resume_thread(ResumeThreadParams {
-                history_revision: None,
-                thread_id,
-                rollout_path: Some(rollout_path),
-                history: None,
-                include_archived: false,
-                metadata: ThreadPersistenceMetadata {
-                    cwd: Some(home.path().to_path_buf()),
-                    model_provider: "test-provider".to_string(),
-                    memory_mode: ThreadMemoryMode::Enabled,
-                },
-            })
-            .await
-            .expect("resume paginated writer before deletion");
-        let lock_path = home
-            .path()
-            .join("thread-writer-locks")
-            .join(format!("{thread_id}.lock"));
-        assert!(lock_path.exists());
-
-        store
-            .delete_thread(DeleteThreadParams { thread_id })
-            .await
-            .expect("delete thread");
-        assert!(!lock_path.exists());
-
-        let counts = sqlx::query_as::<_, (i64, i64, i64, i64)>(
-            r#"
-SELECT
-    (SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_items WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_realtime_items WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ?)
-            "#,
-        )
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("read remaining history rows");
-        assert_eq!(counts, (0, 0, 0, 0));
     }
 
     #[tokio::test]

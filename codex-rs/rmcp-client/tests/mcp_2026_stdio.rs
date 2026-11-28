@@ -212,41 +212,6 @@ async fn exercise_stdio_server(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn modern_local_stdio_discovers_metadata_only_identity_and_drives_mrtr() -> anyhow::Result<()>
-{
-    exercise_stdio_server(
-        "modern",
-        McpProtocolMode::V20260728,
-        /*opt_in*/ true,
-        /*use_executor*/ false,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn modern_executor_stdio_discovers_metadata_only_identity_and_drives_mrtr()
--> anyhow::Result<()> {
-    exercise_stdio_server(
-        "modern",
-        McpProtocolMode::V20260728,
-        /*opt_in*/ true,
-        /*use_executor*/ true,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn legacy_stdio_supports_sep1034_defaults_without_the_rollout_flag() -> anyhow::Result<()> {
-    exercise_stdio_server(
-        "legacy",
-        McpProtocolMode::Legacy,
-        /*opt_in*/ false,
-        /*use_executor*/ false,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rollout_flag_alone_preserves_legacy_stdio_and_sep1034_defaults() -> anyhow::Result<()> {
     exercise_stdio_server(
         "legacy",

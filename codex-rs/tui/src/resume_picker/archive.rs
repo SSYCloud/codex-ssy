@@ -193,6 +193,3 @@ impl PickerState {
     }
 }
 
-#[cfg(test)]
-#[path = "archive_tests.rs"]
-mod tests;

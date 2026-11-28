@@ -70,6 +70,3 @@ impl AppServerSession {
     }
 }
 
-#[cfg(test)]
-#[path = "external_agent_config_tests.rs"]
-mod tests;

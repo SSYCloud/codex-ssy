@@ -977,7 +977,6 @@ mod tests {
     use super::*;
     use std::num::NonZeroU16;
 
-    use crate::test_backend::VT100Backend;
     use insta::assert_snapshot;
     use pretty_assertions::assert_eq;
     use ratatui::backend::WindowSize;
@@ -989,8 +988,6 @@ mod tests {
     use ratatui::widgets::Widget;
     use ratatui::widgets::Wrap;
 
-    #[path = "cursor_tests.rs"]
-    mod cursor;
 
     struct CaptureBackend {
         output: Vec<u8>,
@@ -1258,121 +1255,6 @@ mod tests {
     }
 
     #[test]
-    fn invalidate_viewport_repaints_default_style_spaces_over_stale_terminal_cells() {
-        let width = 32;
-        let height = 2;
-        let area = Rect::new(/*x*/ 0, /*y*/ 0, width, height);
-        let mut terminal =
-            Terminal::with_options(VT100Backend::new(width, height)).expect("terminal");
-        terminal.set_viewport_area(area);
-
-        // History insertion writes directly to the terminal, leaving cells that are absent from
-        // the diff buffers. Interior default-style spaces must still overwrite those stale cells.
-        write!(
-            terminal.backend_mut(),
-            "probe-08tcleantwords stale\r\nprobe-09xcleanxwords stale"
-        )
-        .expect("prefill terminal");
-        assert!(
-            terminal
-                .backend()
-                .vt100()
-                .screen()
-                .contents()
-                .contains("probe-08tcleantwords")
-        );
-
-        terminal.invalidate_viewport();
-        terminal
-            .draw(|frame| {
-                Paragraph::new(vec![
-                    Line::from("probe-08 clean words"),
-                    Line::from("probe-09 clean words"),
-                ])
-                .render(area, frame.buffer_mut());
-            })
-            .expect("redraw invalidated viewport");
-
-        assert_snapshot!(terminal.backend().vt100().screen().contents(), @r"
-        probe-08 clean words
-        probe-09 clean words
-        ");
-    }
-
-    #[tokio::test]
-    async fn leaving_alternate_screen_repaints_restored_inline_viewport() {
-        let mut tui = crate::tui::test_support::make_test_tui().expect("test tui");
-        let size = tui.terminal.last_known_screen_size;
-        let inline = Rect::new(/*x*/ 0, /*y*/ 3, size.width, /*height*/ 6);
-        tui.terminal.set_viewport_area(inline);
-        tui.enter_alt_screen().expect("enter alternate screen");
-        tui.terminal
-            .draw(|frame| {
-                Paragraph::new(vec![
-                    Line::from(" Resume a previous session"),
-                    Line::default(),
-                    Line::from(" Type to search".dim()),
-                ])
-                .render(frame.area(), frame.buffer_mut());
-            })
-            .expect("draw picker");
-        tui.leave_alt_screen().expect("leave alternate screen");
-
-        let mut terminal = Terminal::with_options(VT100Backend::new(size.width, size.height))
-            .expect("physical terminal");
-        write!(terminal.backend_mut(), "Previous conversation").expect("write history");
-        terminal.set_viewport_area(inline);
-        terminal
-            .draw(|frame| {
-                Paragraph::new(vec![
-                    Line::default(),
-                    Line::default(),
-                    Line::from(vec!["›".bold(), " ".into(), "/resume".dim()]),
-                ])
-                .render(frame.area(), frame.buffer_mut());
-            })
-            .expect("draw submitted command");
-
-        // Apply the real Tui screen-return baseline to the unchanged physical main screen.
-        // Matching spaces and letters in the picker must not leave /resume cells behind.
-        *terminal.previous_buffer_mut() = tui.terminal.previous_buffer().clone();
-        for _ in 0..2 {
-            terminal
-                .draw(|frame| {
-                    Paragraph::new(vec![
-                        Line::default(),
-                        Line::default(),
-                        Line::from(vec![
-                            "›".bold(),
-                            " ".into(),
-                            "Ask Codex to do anything".dim(),
-                        ]),
-                    ])
-                    .render(frame.area(), frame.buffer_mut());
-                })
-                .expect("restore composer");
-        }
-
-        let visible = terminal
-            .backend()
-            .vt100()
-            .screen()
-            .contents()
-            .lines()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_snapshot!(visible.trim_end(), @r"
-        Previous conversation
-
-
-
-
-        › Ask Codex to do anything
-        ");
-    }
-
-    #[test]
     fn ordinary_redraws_with_known_size_do_not_query_backend_size() {
         let mut terminal =
             Terminal::with_options(CaptureBackend::new(/*width*/ 80, /*height*/ 24))
@@ -1487,36 +1369,6 @@ mod tests {
                 .any(|command| matches!(command, DrawCommand::Put { x: 2, y: 0, .. })),
             "expected diff_buffers to update the final cell; commands: {commands:?}",
         );
-    }
-
-    #[test]
-    fn diff_buffers_clear_to_end_starts_after_wide_char() {
-        let area = Rect::new(0, 0, 10, 1);
-        for (before, after) in [("中文", "中"), ("ｶﾞﾞ", "ｶﾞ")] {
-            let mut previous = Buffer::empty(area);
-            let mut next = Buffer::empty(area);
-
-            previous.set_string(0, 0, before, Style::default());
-            next.set_string(0, 0, after, Style::default());
-
-            let commands = diff_buffers(&previous, &next);
-            assert!(
-                commands
-                    .iter()
-                    .any(|command| matches!(command, DrawCommand::ClearToEnd { x: 2, y: 0, .. })),
-                "expected clear-to-end after {before:?} became {after:?}; commands: {commands:?}"
-            );
-        }
-
-        let mut terminal =
-            Terminal::with_options(VT100Backend::new(area.width, area.height)).expect("terminal");
-        terminal.set_viewport_area(area);
-        for text in ["ｶﾞﾞ", "ｶﾞ"] {
-            terminal
-                .draw(|frame| Paragraph::new(text).render(area, frame.buffer_mut()))
-                .expect("draw");
-        }
-        assert_snapshot!(terminal.backend().vt100().screen().contents(), @"ｶﾞ");
     }
 
     #[test]

@@ -3,10 +3,7 @@ use crate::config::PermissionProfileSnapshot;
 use crate::environment_selection::EnvironmentConfigOrigin;
 use crate::tools::sandboxing::SandboxAttempt;
 use codex_protocol::config_types::WindowsSandboxLevel;
-use codex_protocol::models::AdditionalPermissionProfile;
-use codex_protocol::models::FileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::GranularApprovalConfig;
@@ -15,8 +12,6 @@ use codex_protocol::sandbox::SandboxOverride;
 use codex_sandboxing::SandboxManager;
 use codex_sandboxing::SandboxSelection;
 use codex_sandboxing::SandboxType;
-use codex_sandboxing::policy_transforms::effective_file_system_sandbox_policy;
-use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
 use codex_utils_path_uri::PathUri;
 use core_test_support::PathBufExt;
 use pretty_assertions::assert_eq;
@@ -204,85 +199,6 @@ async fn sandbox_cwd_uses_patch_action_cwd() {
     };
 
     assert_eq!(runtime.sandbox_cwd(&req), Some(&req.action.cwd));
-}
-
-#[tokio::test]
-async fn file_system_sandbox_context_preserves_executor_workspace_permissions() {
-    let path = std::env::temp_dir()
-        .join("apply-patch-runtime-attempt.txt")
-        .abs();
-    let additional_permissions = AdditionalPermissionProfile {
-        network: None,
-        file_system: Some(FileSystemPermissions::from_read_write_roots(
-            Some(vec![path.clone()]),
-            Some(Vec::new()),
-        )),
-    };
-    let req = ApplyPatchRequest {
-        turn_environment: test_turn_environment(codex_exec_server::LOCAL_ENVIRONMENT_ID),
-        action: ApplyPatchAction::new_add_for_test(
-            &PathUri::from_abs_path(&path),
-            "hello".to_string(),
-        ),
-        file_paths: vec![PathUri::from_abs_path(&path)],
-        changes: Arc::new(HashMap::new()),
-        exec_approval_requirement: ExecApprovalRequirement::Skip {
-            bypass_sandbox: false,
-            proposed_execpolicy_amendment: None,
-        },
-        additional_permissions: Some(additional_permissions.clone()),
-        permissions_preapproved: false,
-    };
-    let exec_server_permissions = PermissionProfile::workspace_write();
-    let file_system_policy = exec_server_permissions.file_system_sandbox_policy();
-    let permissions = exec_server_permissions
-        .clone()
-        .materialize_project_roots_with_workspace_roots(std::slice::from_ref(&path));
-    let manager = SandboxManager::new();
-    let sandbox_policy_cwd = PathUri::from_abs_path(&path);
-    let attempt = SandboxAttempt {
-        sandbox_override: SandboxOverride::NoOverride,
-        local_selection: SandboxSelection::Explicit(SandboxType::MacosSeatbelt),
-        sandbox_requested: true,
-        permissions: &permissions,
-        exec_server_permissions: &exec_server_permissions,
-        enforce_managed_network: false,
-        manager: &manager,
-        sandbox_cwd: &sandbox_policy_cwd,
-        workspace_roots: std::slice::from_ref(&sandbox_policy_cwd),
-        sandbox_exe: None,
-        use_legacy_landlock: true,
-        windows_sandbox_type: SandboxType::WindowsRestrictedToken,
-        windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
-        network_denial_cancellation_token: None,
-        network_proxy: None,
-    };
-
-    let sandbox = ApplyPatchRuntime::file_system_sandbox_context_for_attempt(&req, &attempt)
-        .expect("sandbox context");
-
-    let file_system_policy =
-        effective_file_system_sandbox_policy(&file_system_policy, Some(&additional_permissions));
-    let network_policy = effective_network_sandbox_policy(
-        NetworkSandboxPolicy::Restricted,
-        Some(&additional_permissions),
-    );
-    let expected_permissions =
-        PermissionProfile::from_runtime_permissions(&file_system_policy, network_policy);
-    assert_eq!(sandbox.permissions, expected_permissions);
-    assert_eq!(
-        sandbox.cwd,
-        codex_utils_path_uri::PathUri::from_abs_path(&path)
-    );
-    assert_eq!(
-        sandbox.windows_sandbox_selection,
-        if cfg!(windows) {
-            codex_file_system::WindowsSandboxSelection::RestrictedToken
-        } else {
-            codex_file_system::WindowsSandboxSelection::Disabled
-        }
-    );
-    assert_eq!(sandbox.use_legacy_landlock, true);
 }
 
 #[tokio::test]

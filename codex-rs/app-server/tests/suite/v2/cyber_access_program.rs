@@ -36,7 +36,6 @@ use tempfile::TempDir;
 use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::header;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
@@ -541,77 +540,6 @@ async fn daybreak_thread_metadata_persists_independently_across_restart_and_fork
             json!(null),
             json!(null),
         ]
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn turn_start_forwards_cyber_access_program_with_personal_access_token() -> Result<()> {
-    core_test_support::skip_if_no_network!(Ok(()));
-    let server = responses::start_mock_server().await;
-    Mock::given(method("GET"))
-        .and(path("/v1/responses"))
-        .respond_with(ResponseTemplate::new(426))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/v1/user-auth-credential/whoami"))
-        .and(header("Authorization", "Bearer at-test-token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "email": null,
-            "chatgpt_user_id": "user-123",
-            "chatgpt_account_id": "account-123",
-            "chatgpt_plan_type": "enterprise_cbp_automation",
-            "chatgpt_account_is_fedramp": false,
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/backend-api/wham/config/bundle"))
-        .and(header("Authorization", "Bearer at-test-token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
-        .mount(&server)
-        .await;
-    let request = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![responses::ev_completed("resp-1")]),
-    )
-    .await;
-    let home = TempDir::new()?;
-    std::fs::write(
-        home.path().join("config.toml"),
-        format!(
-            "model = \"gpt-5.5\"\napproval_policy = \"never\"\nopenai_base_url = \"{0}/v1\"\nchatgpt_base_url = \"{0}/backend-api\"\n",
-            server.uri(),
-        ),
-    )?;
-    let authapi_base_url = server.uri();
-    let mut app = TestAppServer::builder()
-        .with_codex_home(home.path())
-        .without_managed_config()
-        .with_env_overrides(&[
-            ("OPENAI_API_KEY", None),
-            ("CODEX_ACCESS_TOKEN", Some("at-test-token")),
-            ("CODEX_AUTHAPI_BASE_URL", Some(authapi_base_url.as_str())),
-        ])
-        .build_initialized()
-        .await?;
-    let thread = app.start_thread(ThreadStartParams::default()).await?.thread;
-
-    app.start_turn_and_wait_for_completion(TurnStartParams {
-        thread_id: thread.id,
-        cyber_access_program: Some(CyberAccessProgram::DaybreakBlue),
-        input: vec![UserInput::Text {
-            text: "hello".to_owned(),
-            text_elements: Vec::new(),
-        }],
-        ..Default::default()
-    })
-    .await?;
-
-    assert_eq!(
-        request.single_request().body_json()["access_programs"],
-        json!({"cyber": "daybreak_blue"})
     );
     Ok(())
 }

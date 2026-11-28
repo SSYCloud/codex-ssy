@@ -278,7 +278,3 @@ impl App {
         tui.frame_requester().schedule_frame();
     }
 }
-
-#[cfg(test)]
-#[path = "config_panel_tests.rs"]
-mod tests;

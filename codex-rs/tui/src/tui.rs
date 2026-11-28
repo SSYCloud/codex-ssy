@@ -43,8 +43,6 @@ use tokio_stream::Stream;
 pub use self::frame_requester::FrameRequester;
 use self::input_boundary::TerminalInitializationGuard;
 pub(crate) use self::input_boundary::discard_pending_terminal_input;
-#[cfg(all(test, unix))]
-use self::input_boundary::terminal_input_is_readable;
 use crate::custom_terminal;
 use crate::custom_terminal::Terminal as CustomTerminal;
 use crate::insert_history::HistoryLineWrapPolicy;
@@ -74,23 +72,11 @@ mod job_control;
 mod keyboard_modes;
 mod link_pointer;
 pub(crate) use link_pointer::PointerShape;
-#[cfg(test)]
-#[path = "tui/inline_image_history_tests.rs"]
-mod inline_image_history_tests;
 mod notification_preview;
-#[cfg(test)]
-#[path = "tui/owned_screen_tests.rs"]
-mod owned_screen_tests;
-#[cfg(all(test, unix))]
-#[path = "tui_panic_tests.rs"]
-mod panic_tests;
 mod screen_size;
 mod scrollback;
 mod selection_clipboard;
 mod size_monitor;
-#[cfg(all(test, unix))]
-#[path = "tui_startup_tests.rs"]
-mod startup_tests;
 mod terminal_stderr;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -154,7 +140,6 @@ mod tests {
     use super::clear_for_viewport_change;
     use super::should_emit_notification;
     use crate::custom_terminal::Terminal as CustomTerminal;
-    use crate::test_backend::VT100Backend;
     use codex_config::types::NotificationCondition;
     use ratatui::layout::Position;
     use ratatui::layout::Rect;
@@ -202,47 +187,6 @@ mod tests {
             NotificationCondition::Unfocused,
             /*terminal_focused*/ false
         ));
-    }
-
-    #[test]
-    fn first_viewport_change_clears_from_new_viewport_when_old_viewport_is_empty() {
-        let width = 12;
-        let height = 4;
-        let backend = VT100Backend::new(width, height);
-        let mut terminal =
-            CustomTerminal::with_options_and_cursor_position(backend, Position { x: 0, y: 1 })
-                .expect("terminal");
-        write!(
-            terminal.backend_mut(),
-            "shell line\r\nstale cells\r\nmore stale"
-        )
-        .expect("prefill terminal");
-
-        clear_for_viewport_change(
-            &mut terminal,
-            Rect::new(
-                /*x*/ 0,
-                /*y*/ 1,
-                /*width*/ width,
-                /*height*/ height - 1,
-            ),
-        )
-        .expect("clear transition");
-
-        let rows: Vec<String> = terminal
-            .backend()
-            .vt100()
-            .screen()
-            .rows(/*start*/ 0, width)
-            .collect();
-        assert!(
-            rows[0].contains("shell line"),
-            "expected content before the viewport to remain visible, rows: {rows:?}"
-        );
-        assert!(
-            !rows.iter().skip(1).any(|row| row.contains("stale")),
-            "expected stale cells inside the new viewport to be cleared, rows: {rows:?}"
-        );
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]

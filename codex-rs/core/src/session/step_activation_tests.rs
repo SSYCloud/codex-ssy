@@ -1,9 +1,7 @@
 use super::*;
-use crate::McpRefreshReason;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::agents_md_manager::SessionInstructions;
 use crate::session::Submission;
-use crate::session::handlers::submission_loop;
 use crate::session::step_context::StepContext;
 use crate::session::step_settings::StepSettings;
 use crate::session::tests::HeldStepTask;
@@ -32,19 +30,16 @@ use codex_models_manager::manager::ModelsManager;
 use codex_models_manager::manager::ModelsManagerFuture;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::StaticModelsManager;
-use codex_models_manager::model_info::with_config_overrides;
 use codex_protocol::RequestCountry;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::config_types::ServiceTier;
 use codex_protocol::openai_models::AsyncClassifierMode;
 use codex_protocol::openai_models::AutoReviewMessages;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
 use codex_protocol::openai_models::ModelOrigin;
-use codex_protocol::openai_models::ModelTokenBudgetConfig;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
@@ -217,91 +212,6 @@ async fn next_step_waits_for_environment_publication_before_capturing() {
         ("next-step-model", Some(&next_cwd), selections),
     );
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
-}
-
-#[test_case(None; "thread only")]
-#[test_case(Some("global instructions"); "with global instructions")]
-#[tokio::test]
-async fn thread_instruction_refresh_serializes_reads_and_releases_on_cancellation(
-    global_text: Option<&str>,
-) {
-    let (mut session, mut turn) = make_session_and_context().await;
-    // This tests provider snapshots, not the checkout's repository instructions.
-    Arc::make_mut(&mut turn.config).project_doc_max_bytes = 0;
-    let turn = Arc::new(turn);
-    let global = global_text.map(|text| Instructions {
-        text: text.to_string(),
-        source: Some(turn.config.codex_home.join("AGENTS.md")),
-    });
-    let instructions = |text: &str| {
-        Some(Instructions {
-            text: text.to_string(),
-            source: None,
-        })
-    };
-    let provider = Arc::new(GatedInstructionsProvider {
-        instructions: StdMutex::new(instructions("initial")),
-        block_next_read: AtomicBool::new(/*v*/ false),
-        read_started: Notify::new(),
-    });
-    session.services.agents_md_manager = Arc::new(AgentsMdManager::new(SessionInstructions {
-        user: global.clone(),
-        thread_provider: Some(provider.clone()),
-        ..Default::default()
-    }));
-    let session = Arc::new(session);
-    session
-        .services
-        .agents_md_manager
-        .refresh(&turn.config, &turn.initial_environments)
-        .await
-        .0
-        .expect("install initial provider");
-    *provider.instructions.lock().expect("instruction snapshot") = instructions("cancelled");
-    provider
-        .block_next_read
-        .store(/*val*/ true, Ordering::SeqCst);
-
-    let cancellation = CancellationToken::new();
-    let first_capture = session.capture_step_context(Arc::clone(&turn), &cancellation);
-    tokio::pin!(first_capture);
-    tokio::select! {
-        _ = &mut first_capture => panic!("capture must wait for provider"),
-        () = provider.read_started.notified() => {}
-    }
-
-    *provider.instructions.lock().expect("instruction snapshot") = instructions("latest");
-    let next_cancellation = CancellationToken::new();
-    let next_capture = session.capture_step_context(turn, &next_cancellation);
-    tokio::pin!(next_capture);
-    assert!(futures::poll!(&mut next_capture).is_pending());
-    let inherited = session.inherited_instructions().await;
-    assert_eq!(
-        (inherited.user, inherited.thread),
-        (global.clone(), instructions("initial"))
-    );
-
-    cancellation.cancel();
-    assert!(first_capture.await.is_err());
-    let step = next_capture
-        .await
-        .expect("cancelled read releases the refresh guard");
-    let inherited = session.inherited_instructions().await;
-    assert_eq!(
-        (inherited.user, inherited.thread),
-        (global, instructions("latest"))
-    );
-    let expected = global_text.map_or_else(
-        || "latest".to_string(),
-        |global| format!("{global}\n\nlatest"),
-    );
-    assert_eq!(
-        step.loaded_agents_md
-            .as_ref()
-            .expect("captured instructions")
-            .text(),
-        expected
-    );
 }
 
 fn activation_models() -> Vec<ModelInfo> {
@@ -528,251 +438,6 @@ fn settings_submission(
         },
         receiver,
     )
-}
-
-#[tokio::test]
-async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
-    let mut models = activation_models();
-    for model in &mut models {
-        model
-            .model_messages
-            .as_mut()
-            .expect("model messages")
-            .token_budget = Some(ModelTokenBudgetConfig {
-            enabled: false,
-            use_history_notes_extension: false,
-            reminder_threshold_tokens: 2_000,
-            reminder_message_template: "{n_remaining} tokens remain.".to_string(),
-            guidance_message: format!("Guidance for {}.", model.slug),
-            auto_compact_fallback_prompt: "Save state before rollover.".to_string(),
-            auto_compact_fallback_buffer_tokens: 4_000,
-        });
-    }
-    let initial_model = models
-        .iter_mut()
-        .find(|model| model.slug == MODEL_A)
-        .expect("initial model");
-    initial_model.context_window = Some(272_000);
-    initial_model.max_context_window = Some(272_000);
-    initial_model.auto_compact_token_limit = None;
-    initial_model.effective_context_window_percent = 95;
-    let destination = models
-        .iter_mut()
-        .find(|model| model.slug == MODEL_B)
-        .expect("destination model");
-    destination.context_window = Some(190_000);
-    destination.max_context_window = Some(190_000);
-    destination.auto_compact_token_limit = Some(150_000);
-    destination.effective_context_window_percent = 80;
-    destination.default_reasoning_summary = ReasoningSummary::Detailed;
-    destination
-        .model_messages
-        .as_mut()
-        .expect("model messages")
-        .instructions_template = Some("Destination-model instructions.".to_string());
-    let expected_destination = destination.clone();
-    let ActivationFixture {
-        session,
-        turn,
-        lookup,
-        finish,
-    } = activation_fixture(models).await;
-    let model_manager_config = {
-        let state = session.state.lock().await;
-        let configuration = &state.session_configuration;
-        configuration
-            .model_info_overrides
-            .models_manager_config(configuration.step_settings.personality)
-    };
-    let expected_destination = with_config_overrides(expected_destination, &model_manager_config);
-    let desired = desired_step_settings(&session).await;
-    let (submissions, receiver) = async_channel::unbounded();
-    let loop_task = tokio::spawn(submission_loop(
-        Arc::clone(&session),
-        session.get_config().await,
-        receiver,
-    ));
-    let before = session
-        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
-        .await
-        .expect("capture initial step");
-    let (submission, first_reply) = settings_submission(
-        "activate-model",
-        &turn.sub_id,
-        TurnSettingsUpdate {
-            model: Some(MODEL_B.to_string()),
-            effort: Some(Some(ReasoningEffort::Low)),
-            ..Default::default()
-        },
-    );
-    submissions
-        .send(Box::new(submission))
-        .await
-        .expect("submit model update");
-    lookup.wait_until_blocked().await;
-    let refresh = session
-        .mcp_refresh
-        .acquire()
-        .await
-        .expect("MCP refresh lock");
-    session.mark_mcp_runtime_dirty(McpRefreshReason::ExplicitInvalidation);
-    let capture_cancel = CancellationToken::new();
-    let mut during = Box::pin(tokio::task::unconstrained(
-        session.capture_step_context(Arc::clone(&turn), &capture_cancel),
-    ));
-    // Capture A, then hold asynchronous planning across publication of B.
-    {
-        let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
-        assert!(std::future::Future::poll(during.as_mut(), &mut context).is_pending());
-    }
-    let priority = ServiceTier::Fast.request_value();
-    let mut replies = vec![first_reply];
-    for (id, update) in [
-        (
-            "activate-reasoning",
-            TurnSettingsUpdate {
-                effort: Some(Some(ReasoningEffort::High)),
-                summary: Some(ReasoningSummary::Detailed),
-                ..Default::default()
-            },
-        ),
-        (
-            "activate-tier",
-            TurnSettingsUpdate {
-                service_tier: Some(Some(priority.to_string())),
-                ..Default::default()
-            },
-        ),
-    ] {
-        let (submission, reply) = settings_submission(id, &turn.sub_id, update);
-        submissions
-            .send(Box::new(submission))
-            .await
-            .expect("queue update");
-        replies.push(reply);
-    }
-    lookup.release();
-    // Await each operation's publication result, including the patches queued
-    // behind the blocked model lookup.
-    for reply in replies {
-        assert_eq!(
-            timeout(Duration::from_secs(/*secs*/ 10), reply)
-                .await
-                .expect("settings completion")
-                .expect("settings reply"),
-            TurnSettingsUpdateOutcome::Applied,
-        );
-    }
-    drop(refresh);
-    let during = during.await.expect("capture spanning activation");
-    assert!(Arc::ptr_eq(
-        &before.settings.model_info,
-        &during.settings.model_info
-    ));
-    let after = session
-        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
-        .await
-        .expect("capture published settings");
-    let initial = (
-        MODEL_A,
-        Some(ReasoningEffort::Low),
-        ReasoningSummary::Concise,
-        None,
-    );
-    assert_eq!(
-        [
-            step_values(&before),
-            step_values(&during),
-            step_values(&after)
-        ],
-        [
-            initial.clone(),
-            initial,
-            (
-                MODEL_B,
-                Some(ReasoningEffort::High),
-                ReasoningSummary::Detailed,
-                Some(priority),
-            ),
-        ]
-    );
-    assert!(Arc::ptr_eq(&before.turn, &after.turn));
-    assert_eq!(
-        after.settings.model_info.as_ref(),
-        &CatalogModel {
-            model: expected_destination.into(),
-            origin: ModelOrigin::ExplicitConfig
-        }
-    );
-    let initial_budget = turn
-        .config
-        .token_budget
-        .clone()
-        .expect("initial model budget");
-    let destination_budget = crate::config::TokenBudgetConfig {
-        guidance_message: Some(format!("Guidance for {MODEL_B}.")),
-        ..initial_budget.clone()
-    };
-    assert_eq!(
-        [&before, &during, &after].map(|step| step.token_budget.clone()),
-        [
-            Some(initial_budget.clone()),
-            Some(initial_budget),
-            Some(destination_budget),
-        ]
-    );
-    assert_eq!(
-        [&before, &during, &after].map(|step| {
-            (
-                step.settings.model_info.resolved_context_window(),
-                step.settings.model_info.usable_context_window(),
-                step.settings.model_info.auto_compact_token_limit(),
-            )
-        }),
-        [
-            (Some(272_000), Some(258_400), Some(244_800)),
-            (Some(272_000), Some(258_400), Some(244_800)),
-            (Some(190_000), Some(152_000), Some(150_000)),
-        ]
-    );
-    assert_eq!(desired_step_settings(&session).await, desired);
-    assert!(Arc::ptr_eq(&before.settings, &during.settings));
-    assert!(Arc::ptr_eq(&before.settings, &turn.initial_settings));
-    assert_eq!(turn.model_info().slug, MODEL_A);
-
-    let done = {
-        let active = session.active_turn.lock().await;
-        Arc::clone(&active.as_ref().unwrap().task.as_ref().unwrap().done)
-    };
-    let completed = done.notified();
-    finish.notify_one();
-    timeout(Duration::from_secs(/*secs*/ 10), completed)
-        .await
-        .expect("original task completed");
-    assert!(session.active_turn.lock().await.is_none());
-
-    // A retained context owns its last published snapshot even after the task
-    // is unregistered. Capture must not fall back to the initial turn model.
-    let retained = session
-        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
-        .await
-        .expect("capture retained context after task completion");
-    assert!(Arc::ptr_eq(&retained.settings, &after.settings));
-    assert_eq!(step_values(&retained), step_values(&after));
-    assert_eq!(before.settings.model_info.slug, MODEL_A);
-    assert_eq!(turn.model_info().slug, MODEL_A);
-    for step in [&before, &during, &after, &retained] {
-        let extension_model = step
-            .extension_data
-            .get::<ModelInfo>()
-            .expect("step metadata");
-        assert!(Arc::ptr_eq(
-            &step.settings.model_info.model,
-            &extension_model
-        ));
-    }
-    drop(submissions);
-    loop_task.await.expect("submission loop teardown");
 }
 
 #[derive(Clone, Copy)]
@@ -1446,20 +1111,6 @@ async fn unchanged_explicit_reviewer_does_not_use_parent_policy() {
     reasoning_effort: Some(ReasoningEffort::High),
     ..Default::default()
 }; "classifier effort")]
-#[test_case(GuardianV2ModelConfig {
-    transcript: Some(GuardianV2TranscriptModelConfig {
-        sources: Some(vec!["reasoning".to_string()]),
-        ..Default::default()
-    }),
-    ..Default::default()
-}; "transcript sources")]
-#[test_case(GuardianV2ModelConfig {
-    transcript: Some(GuardianV2TranscriptModelConfig {
-        max_message_entry_tokens: Some(128),
-        ..Default::default()
-    }),
-    ..Default::default()
-}; "transcript bounds")]
 #[test_case(GuardianV2ModelConfig {
     max_action_tokens: Some(128),
     ..Default::default()

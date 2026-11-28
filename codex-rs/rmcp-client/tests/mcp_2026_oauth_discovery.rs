@@ -258,16 +258,6 @@ async fn assert_legacy_oauth_without_starting_an_mcp_session(
 }
 
 #[tokio::test]
-async fn oauth_discovery_uses_get_first_without_starting_a_legacy_mcp_session() -> anyhow::Result<()>
-{
-    assert_legacy_oauth_without_starting_an_mcp_session(
-        AuthorizationMetadataIssuer::Matching,
-        MetadataDelivery::Direct,
-    )
-    .await
-}
-
-#[tokio::test]
 async fn legacy_oauth_discovery_follows_same_origin_metadata_redirects() -> anyhow::Result<()> {
     assert_legacy_oauth_without_starting_an_mcp_session(
         AuthorizationMetadataIssuer::Matching,

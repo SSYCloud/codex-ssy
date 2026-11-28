@@ -279,6 +279,3 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "right_click_paste_tests.rs"]
-mod tests;

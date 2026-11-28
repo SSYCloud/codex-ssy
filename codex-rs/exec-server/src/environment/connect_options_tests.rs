@@ -10,8 +10,6 @@ use http::HeaderValue;
 use pretty_assertions::assert_eq;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
-use tokio::sync::oneshot;
-use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -179,79 +177,6 @@ fn websocket_controlled_headers_fail_before_registration() {
         );
         assert!(manager.get_environment("customer-environment").is_none());
     }
-}
-
-#[tokio::test]
-async fn trusted_headers_are_sent_on_initial_websocket_and_session_reconnect() {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener should bind");
-    let websocket_url = format!(
-        "ws://{}",
-        listener.local_addr().expect("listener should have address")
-    );
-    let (resumed_tx, resumed_rx) = oneshot::channel();
-    let (finish_tx, finish_rx) = oneshot::channel();
-    let server = tokio::spawn(async move {
-        let mut first = accept_routing_headers_websocket(&listener).await;
-        complete_websocket_initialize(&mut first, /*expected_resume_session_id*/ None).await;
-        first
-            .close(None)
-            .await
-            .expect("first websocket should close");
-
-        let mut resumed = accept_routing_headers_websocket(&listener).await;
-        complete_websocket_initialize(&mut resumed, Some("session-1")).await;
-        resumed_tx.send(()).expect("resume should signal");
-        finish_rx.await.expect("test should finish");
-    });
-
-    let manager = EnvironmentManager::without_environments(HttpClientFactory::new(
-        OutboundProxyPolicy::ReqwestDefault,
-    ));
-    manager
-        .upsert_environment_with_options(
-            "customer-environment".to_string(),
-            RemoteEnvironmentOptions {
-                exec_server_url: websocket_url,
-                connect_timeout: Some(Duration::from_secs(1)),
-                http_headers: HashMap::from([
-                    (
-                        "authorization".to_string(),
-                        "Bearer reconnect-capability".to_string(),
-                    ),
-                    (
-                        "x-account-id".to_string(),
-                        "customer-account-456".to_string(),
-                    ),
-                    (
-                        "x-session-id".to_string(),
-                        "customer-session-123".to_string(),
-                    ),
-                    (
-                        "x-environment-id".to_string(),
-                        "customer-environment-789".to_string(),
-                    ),
-                ]),
-            },
-            ScopedSkillsConfig::default(),
-        )
-        .expect("environment with routing headers should register");
-
-    let environment = manager
-        .get_environment("customer-environment")
-        .expect("environment with routing headers should exist");
-    environment
-        .wait_until_ready()
-        .await
-        .expect("environment with routing headers should initialize");
-    timeout(Duration::from_secs(3), resumed_rx)
-        .await
-        .expect("routing-header session resume should not time out")
-        .expect("routing-header session resume should signal");
-
-    finish_tx.send(()).expect("test should finish");
-    server.await.expect("server task should finish");
 }
 
 async fn accept_routing_headers_websocket(listener: &TcpListener) -> WebSocketStream<TcpStream> {

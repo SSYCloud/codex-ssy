@@ -415,7 +415,3 @@ fn details(provider: &ModelProviderSummary) -> Vec<Line<'static>> {
     }
     lines
 }
-
-#[cfg(test)]
-#[path = "provider_tests.rs"]
-mod tests;

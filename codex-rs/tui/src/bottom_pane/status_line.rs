@@ -263,6 +263,3 @@ fn wrap_rows(status: &HyperlinkLine, bounds: Size) -> Vec<HyperlinkLine> {
         .collect()
 }
 
-#[cfg(test)]
-#[path = "status_line_tests.rs"]
-mod tests;

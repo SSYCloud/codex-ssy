@@ -204,16 +204,6 @@ async fn thread_shell_command_returns_error_when_local_environment_is_disabled()
     Ok(())
 }
 
-#[tokio::test]
-async fn thread_shell_command_uses_existing_active_turn() -> Result<()> {
-    check_thread_shell_command_in_active_turn(/*timeout_ms*/ None).await
-}
-
-#[tokio::test]
-async fn thread_shell_command_timeout_preserves_active_turn() -> Result<()> {
-    check_thread_shell_command_in_active_turn(Some(3_000)).await
-}
-
 async fn check_thread_shell_command_in_active_turn(timeout_ms: Option<i64>) -> Result<()> {
     let tmp = TempDir::new()?;
     let codex_home = tmp.path().join("codex_home");

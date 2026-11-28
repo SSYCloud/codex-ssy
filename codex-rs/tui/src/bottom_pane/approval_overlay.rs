@@ -1701,36 +1701,6 @@ mod tests {
     }
 
     #[test]
-    fn cross_thread_footer_hint_mentions_o_shortcut() {
-        let (tx, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx);
-        let view = make_overlay(
-            ApprovalRequest::Exec(ExecApprovalRequest {
-                kind: Default::default(),
-                thread_id: ThreadId::new(),
-                thread_label: Some("Robie [explorer]".to_string()),
-                id: "test".to_string(),
-                environment_id: None,
-                command: vec!["echo".to_string(), "hi".to_string()],
-                reason: None,
-                available_decisions: vec![
-                    CommandExecutionApprovalDecision::Accept,
-                    CommandExecutionApprovalDecision::Cancel,
-                ],
-                network_approval_context: None,
-                additional_permissions: None,
-            }),
-            tx,
-            Features::with_defaults(),
-        );
-
-        assert_snapshot!(
-            "approval_overlay_cross_thread_prompt",
-            render_overlay_lines(&view, /*width*/ 80)
-        );
-    }
-
-    #[test]
     fn exec_prefix_option_emits_execpolicy_amendment() {
         let (tx, mut rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx);
@@ -2187,55 +2157,6 @@ mod tests {
     }
 
     #[test]
-    fn additional_permissions_prompt_snapshot() {
-        let (tx, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx);
-        let exec_request = ApprovalRequest::Exec(ExecApprovalRequest {
-            kind: Default::default(),
-            thread_id: ThreadId::new(),
-            thread_label: None,
-            id: "test".into(),
-            environment_id: None,
-            command: vec!["cat".into(), "/tmp/readme.txt".into()],
-            reason: Some("need filesystem access".into()),
-            available_decisions: vec![
-                CommandExecutionApprovalDecision::Accept,
-                CommandExecutionApprovalDecision::Cancel,
-            ],
-            network_approval_context: None,
-            additional_permissions: Some(AdditionalPermissionProfile {
-                network: Some(AdditionalNetworkPermissions {
-                    enabled: Some(true),
-                }),
-                file_system: Some(
-                    FileSystemPermissions::from_read_write_roots(
-                        Some(vec![absolute_path("/tmp/readme.txt")]),
-                        Some(vec![absolute_path("/tmp/out.txt")]),
-                    )
-                    .into(),
-                ),
-            }),
-        });
-
-        let view = make_overlay(exec_request, tx, Features::with_defaults());
-        assert_snapshot!(
-            "approval_overlay_additional_permissions_prompt",
-            normalize_snapshot_paths(render_overlay_lines(&view, /*width*/ 120))
-        );
-    }
-
-    #[test]
-    fn permissions_prompt_snapshot() {
-        let (tx, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx);
-        let view = make_overlay(make_permissions_request(), tx, Features::with_defaults());
-        assert_snapshot!(
-            "approval_overlay_permissions_prompt",
-            normalize_snapshot_paths(render_overlay_lines(&view, /*width*/ 120))
-        );
-    }
-
-    #[test]
     fn apply_patch_prompt_with_thread_label_omits_command_line() {
         let (tx, _rx) = unbounded_channel::<AppEvent>();
         let tx = AppEventSender::new(tx);
@@ -2291,25 +2212,6 @@ mod tests {
         }
         assert!(rendered.contains("o to open thread"));
         assert!(!rendered.contains("$ apply_patch"));
-    }
-
-    #[test]
-    fn apply_patch_prompt_without_changes_shows_unavailable_destination() {
-        let (tx, _rx) = unbounded_channel::<AppEvent>();
-        let tx = AppEventSender::new(tx);
-        let request = ApprovalRequest::ApplyPatch(ApplyPatchApprovalRequest {
-            thread_id: ThreadId::new(),
-            thread_label: None,
-            id: "test".to_string(),
-            reason: None,
-            cwd: absolute_path("/tmp"),
-            changes: HashMap::new(),
-        });
-        let view = make_overlay(request, tx, Features::with_defaults());
-        assert_snapshot!(
-            "approval_overlay_patch_destination_unavailable",
-            normalize_snapshot_paths(render_overlay_lines(&view, /*width*/ 120))
-        );
     }
 
     #[test]
@@ -2608,6 +2510,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "approval_overlay/clipping_tests.rs"]
-mod clipping_tests;

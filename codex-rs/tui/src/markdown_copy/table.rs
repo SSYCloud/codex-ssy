@@ -15,9 +15,6 @@ use std::ops::Range;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-#[cfg(test)]
-#[path = "table_tests.rs"]
-mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TableLine {

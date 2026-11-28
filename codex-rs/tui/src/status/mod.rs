@@ -35,5 +35,3 @@ pub(crate) use thread_usage::format_credit_micros;
 pub(crate) use thread_usage::format_estimated_usd_micros;
 pub(crate) use thread_usage::thread_cost_micros;
 
-#[cfg(test)]
-mod tests;

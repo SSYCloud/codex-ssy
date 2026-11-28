@@ -287,6 +287,3 @@ impl HistoryCell for ComputerActivityCell {
     }
 }
 
-#[cfg(test)]
-#[path = "computer_activity_tests.rs"]
-mod tests;

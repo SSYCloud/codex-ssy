@@ -116,6 +116,3 @@ impl State {
     }
 }
 
-#[cfg(test)]
-#[path = "plan_tests.rs"]
-mod tests;

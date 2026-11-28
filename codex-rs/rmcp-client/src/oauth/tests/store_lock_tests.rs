@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
-use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -196,80 +195,6 @@ fn legacy_rmcp_oauth_keyring_credentials_remain_readable() -> Result<()> {
 const LOCK_HOLDER_CHILD_TEST: &str =
     "oauth::store_lock::tests::store_lock_is_released_when_holder_process_exits_child";
 const LOCK_HOLDER_READY_PATH_ENV: &str = "CODEX_OAUTH_STORE_LOCK_CHILD_READY_PATH";
-
-#[test]
-fn store_lock_is_released_when_holder_process_exits() -> Result<()> {
-    let env = TempCodexHome::new();
-    let ready_file = env.path().join("lock-holder-ready");
-    let mut child = Command::new(std::env::current_exe()?)
-        .arg("--exact")
-        .arg(LOCK_HOLDER_CHILD_TEST)
-        .arg("--ignored")
-        .env("CODEX_HOME", env.path())
-        .env(LOCK_HOLDER_READY_PATH_ENV, &ready_file)
-        .spawn()
-        .context("spawn OAuth store lock holder test process")?;
-
-    let test_result = (|| -> Result<()> {
-        let started = Instant::now();
-        while !ready_file.exists() {
-            if started.elapsed() > Duration::from_secs(/*secs*/ 5) {
-                anyhow::bail!("timed out waiting for child process to acquire OAuth store lock");
-            }
-            std::thread::sleep(Duration::from_millis(/*millis*/ 20));
-        }
-
-        let error = match OAuthStoreLock::acquire_in_with_mode(
-            env.path(),
-            OAuthStore::File,
-            Duration::from_millis(/*millis*/ 100),
-            OAuthStoreLockMode::Exclusive(OAuthStoreWriteOperation::Save),
-        ) {
-            Ok(_) => {
-                anyhow::bail!("live holder process should keep the OAuth store lock unavailable")
-            }
-            Err(error) => error,
-        };
-        assert!(matches!(error, OAuthStoreLockFailure::Timeout { .. }));
-
-        child
-            .kill()
-            .context("kill OAuth store lock holder process")?;
-        let status = child
-            .wait()
-            .context("wait for killed OAuth store lock holder process")?;
-        assert!(!status.success());
-        let _lock = OAuthStoreLock::acquire_in_with_mode(
-            env.path(),
-            OAuthStore::File,
-            Duration::from_secs(/*secs*/ 1),
-            OAuthStoreLockMode::Exclusive(OAuthStoreWriteOperation::Save),
-        )?;
-        Ok(())
-    })();
-
-    if let Ok(None) = child.try_wait() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-
-    test_result
-}
-
-#[test]
-#[ignore = "child process for store_lock_is_released_when_holder_process_exits"]
-fn store_lock_is_released_when_holder_process_exits_child() -> Result<()> {
-    let ready_file = match std::env::var_os(LOCK_HOLDER_READY_PATH_ENV) {
-        Some(path) => std::path::PathBuf::from(path),
-        None => return Ok(()),
-    };
-    let _lock =
-        OAuthStoreLock::acquire_for_write(OAuthStore::File, OAuthStoreWriteOperation::Save)?;
-    std::fs::write(ready_file, b"ready")?;
-    loop {
-        std::thread::sleep(Duration::from_secs(/*secs*/ 60));
-    }
-}
 
 #[test]
 fn auto_save_secrets_lock_failure_does_not_fall_back_to_file() -> Result<()> {

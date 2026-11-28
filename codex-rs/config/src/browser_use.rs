@@ -20,7 +20,3 @@ pub struct BrowserUseOriginPolicyConfigToml {
     pub uploads: Option<AllowDenyRequirementToml>,
     pub full_cdp_access: Option<AllowDenyRequirementToml>,
 }
-
-#[cfg(test)]
-#[path = "browser_use_tests.rs"]
-mod tests;

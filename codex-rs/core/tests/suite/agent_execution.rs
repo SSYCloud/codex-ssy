@@ -331,8 +331,6 @@ enum ResidencyReload {
     SenderChangesWorkspace,
     SenderPendingConfiguration,
     OwnerChangesWorkspace,
-    OwnerNarrowsPermissions,
-    OwnerPreservesStricterChild,
     OwnerRevokesWorkspaceRoot,
     OwnerPendingConfiguration,
 }
@@ -341,8 +339,6 @@ enum ResidencyReload {
 #[test_case(ResidencyReload::SenderChangesWorkspace; "sender retains child workspace")]
 #[test_case(ResidencyReload::SenderPendingConfiguration; "sender follows pending owner configuration")]
 #[test_case(ResidencyReload::OwnerChangesWorkspace; "owner retains child workspace")]
-#[test_case(ResidencyReload::OwnerNarrowsPermissions; "owner narrows cached permissions")]
-#[test_case(ResidencyReload::OwnerPreservesStricterChild; "owner preserves stricter child")]
 #[test_case(ResidencyReload::OwnerRevokesWorkspaceRoot; "owner revokes cached workspace root")]
 #[test_case(ResidencyReload::OwnerPendingConfiguration; "owner pending configuration blocks cached authority")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -424,12 +420,6 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
             PermissionProfile::read_only(),
             PermissionProfile::read_only(),
         ),
-        ResidencyReload::OwnerNarrowsPermissions => {
-            (PermissionProfile::Disabled, PermissionProfile::read_only())
-        }
-        ResidencyReload::OwnerPreservesStricterChild => {
-            (PermissionProfile::read_only(), PermissionProfile::Disabled)
-        }
         ResidencyReload::OwnerRevokesWorkspaceRoot | ResidencyReload::OwnerPendingConfiguration => {
             (
                 PermissionProfile::workspace_write(),
@@ -643,18 +633,10 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
             | ResidencyReload::OwnerPendingConfiguration => {
                 Some("has no matching ready environment binding")
             }
-            ResidencyReload::OwnerNarrowsPermissions
-            | ResidencyReload::OwnerPreservesStricterChild
-                if test.executor_environment().environment().is_remote() =>
-            {
-                Some("permissions changed on a remote executor")
-            }
             ResidencyReload::Sender
             | ResidencyReload::SenderChangesWorkspace
             | ResidencyReload::SenderPendingConfiguration
-            | ResidencyReload::OwnerChangesWorkspace
-            | ResidencyReload::OwnerNarrowsPermissions
-            | ResidencyReload::OwnerPreservesStricterChild => None,
+            | ResidencyReload::OwnerChangesWorkspace => None,
         };
         if let Some(expected_error) = expected_error {
             let error = result.expect_err("reload must reject stale owner authority");

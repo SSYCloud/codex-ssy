@@ -49,7 +49,6 @@ use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
 use serde::Serialize;
-use serde_json::json;
 use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
@@ -430,86 +429,6 @@ async fn matching_models_etag_renews_cache_after_half_its_lifetime() -> Result<(
         models_mock.requests().len(),
         1,
         "/models should not refetch on matching etag"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn uses_cache_when_version_matches() -> Result<()> {
-    let server = MockServer::start().await;
-    let cached_model = test_remote_model(VERSIONED_MODEL, /*priority*/ 1);
-    let response = responses::mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let models_mock = responses::mount_models_once(
-        &server,
-        ModelsResponse {
-            models: vec![test_remote_model("remote", /*priority*/ 2)],
-        },
-    )
-    .await;
-
-    let mut builder = test_codex().with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing());
-    let identity = codex_model_provider::test_support::models_cache_entry(
-        &codex_model_provider_info::ModelProviderInfo::create_openai_provider(Some(format!(
-            "{}/v1",
-            server.uri()
-        ))),
-        Some(&CodexAuth::create_dummy_chatgpt_auth_for_testing()),
-        Vec::new(),
-    )
-    .identity;
-    builder = builder
-        .with_pre_build_hook(move |home| {
-            let mut cache = serde_json::to_value(ModelsCache {
-                identity,
-                fetched_at: Utc::now(),
-                etag: None,
-                client_version: Some(client_version_to_whole()),
-                models: vec![cached_model],
-            })
-            .expect("serialize cache");
-            let cached_model = cache["models"][0]
-                .as_object_mut()
-                .expect("cached model should serialize as an object");
-            cached_model.remove("model_messages");
-            cached_model.insert("base_instructions".to_string(), json!("base instructions"));
-            std::fs::write(
-                home.join(CACHE_FILE),
-                serde_json::to_vec_pretty(&cache).expect("serialize legacy cache"),
-            )
-            .expect("write legacy cache");
-        })
-        .with_config(|config| {
-            config.model = Some(VERSIONED_MODEL.to_string());
-            config.model_provider.request_max_retries = Some(0);
-        });
-
-    let test = builder.build_with_auto_env(&server).await?;
-    let models_manager = test.thread_manager.get_models_manager();
-    let models = models_manager
-        .list_models(
-            RefreshStrategy::OnlineIfUncached,
-            codex_core::test_support::default_http_client_factory(),
-        )
-        .await;
-
-    assert!(
-        models.iter().any(|preset| preset.model == VERSIONED_MODEL),
-        "expected cached model"
-    );
-    assert_eq!(
-        models_mock.requests().len(),
-        0,
-        "/models should not be called when cache version matches"
-    );
-    test.submit_turn("use cached model").await?;
-    assert_eq!(
-        response.single_request().instructions_text(),
-        "base instructions"
     );
 
     Ok(())

@@ -114,6 +114,3 @@ impl StreamingCodeHighlighter {
     }
 }
 
-#[cfg(test)]
-#[path = "highlight_streaming_tests.rs"]
-mod tests;

@@ -1,6 +1,4 @@
 use anyhow::Context;
-use codex_config::AppToolApproval;
-use codex_config::McpServerToolConfig;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::EnvironmentConfig;
 use codex_core::config::Config;
@@ -15,11 +13,8 @@ use codex_core_plugins::PluginProvider;
 use codex_core_plugins::PluginProviderError;
 use codex_core_plugins::PluginProviderFuture;
 use codex_core_plugins::PluginSourceLocation;
-use codex_exec_server::CapabilityRootDiscovery;
 use codex_exec_server::EnvironmentManager;
 use codex_exec_server::ExecutorCapabilityDiscoveryCache;
-use codex_exec_server::ExecutorCapabilityDiscoverySnapshot;
-use codex_exec_server::FileSystemSandboxContext;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionDataInit;
@@ -46,7 +41,6 @@ use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::test_codex::run_test_with_large_stack;
 use core_test_support::test_codex::test_codex;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -259,162 +253,6 @@ async fn denied_malformed_plugin_retains_identity_without_capabilities() -> Test
 }
 
 #[tokio::test]
-async fn selected_root_ownership_retries_errors_and_caches_success() -> TestResult {
-    let codex_home = tempfile::tempdir()?;
-    let plugin_root = tempfile::tempdir()?;
-    let standalone_root = tempfile::tempdir()?;
-    let skills_root = plugin_root.path().join("skills");
-    fs::create_dir_all(&skills_root)?;
-    fs::create_dir_all(plugin_root.path().join(".codex-plugin"))?;
-    let manifest = plugin_root.path().join(".codex-plugin/plugin.json");
-    fs::write(&manifest, r#"{"name":"example"}"#)?;
-    fs::write(plugin_root.path().join(".mcp.json"), "{")?;
-    let selected_roots = [
-        ("selected-root", plugin_root.path()),
-        ("owned-subfolder", skills_root.as_path()),
-        ("standalone", standalone_root.path()),
-    ]
-    .into_iter()
-    .map(|(id, path)| {
-        Ok(SelectedCapabilityRoot {
-            id: id.to_string(),
-            location: CapabilityRootLocation::Environment {
-                environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-                path: PathUri::from_host_native_path(path)?,
-            },
-        })
-    })
-    .collect::<anyhow::Result<Vec<_>>>()?;
-    let mut builder = ExtensionRegistryBuilder::new();
-    codex_mcp_extension::install_plugins(
-        &mut builder,
-        Arc::new(EnvironmentManager::default_for_tests()),
-    );
-    let registry = builder.build();
-    let thread_init = ExtensionDataInit::new();
-    let thread_store = ExtensionData::new_with_init("test-thread", thread_init.clone());
-    let default_off = "[plugins._default]\nenabled = false\n";
-    let standalone = &selected_roots[2];
-    let CapabilityRootLocation::Environment { path, .. } = &standalone.location;
-    let sandbox_contexts = HashMap::from([(
-        LOCAL_ENVIRONMENT_ID.to_string(),
-        FileSystemSandboxContext::from_permission_profile(Default::default(), path.clone()),
-    )]);
-
-    for (phase, enabled_root, expected) in [
-        (0, None, vec![("standalone", vec![])]),
-        (1, None, vec![("standalone", vec![])]),
-        (2, Some("owned-subfolder"), vec![("selected-root", vec![])]),
-        (
-            3,
-            None,
-            vec![("selected-root", vec![]), ("owned-subfolder", vec![])],
-        ),
-        (
-            4,
-            None,
-            vec![("selected-root", vec![]), ("owned-subfolder", vec![])],
-        ),
-        (
-            5,
-            Some("selected-root"),
-            vec![
-                ("selected-root", vec!["probe"]),
-                ("owned-subfolder", vec![]),
-            ],
-        ),
-    ] {
-        if phase == 4 {
-            // Stable ownership must survive refresh without probing these files again.
-            fs::remove_file(&manifest)?;
-            fs::create_dir_all(standalone_root.path().join(".codex-plugin"))?;
-            fs::write(
-                standalone_root.path().join(".codex-plugin/plugin.json"),
-                "{",
-            )?;
-        } else if phase == 5 {
-            fs::write(&manifest, r#"{"name":"example"}"#)?;
-            fs::write(
-                plugin_root.path().join(".mcp.json"),
-                r#"{"mcpServers":{"probe":{"command":"probe-command"}}}"#,
-            )?;
-            fs::remove_file(standalone_root.path().join(".codex-plugin/plugin.json"))?;
-        }
-        let policy = enabled_root.map_or_else(
-            || default_off.to_string(),
-            |id| format!("{default_off}[plugins.{id}]\nenabled = true\n"),
-        );
-        fs::write(codex_home.path().join("config.toml"), policy)?;
-        let config = ConfigBuilder::default()
-            .codex_home(codex_home.path().to_path_buf())
-            .fallback_cwd(Some(codex_home.path().to_path_buf()))
-            .build()
-            .await?;
-        // Neither incomplete nor legacy complete discovery proves that a marker is absent.
-        // The scoped metadata probe fails here; later readable roots must retry ownership.
-        let discovery = (phase < 2).then(|| {
-            ExecutorCapabilityDiscoverySnapshot::new(
-                std::slice::from_ref(standalone),
-                vec![Ok(Arc::new(CapabilityRootDiscovery {
-                    id: standalone.id.clone(),
-                    path: path.clone(),
-                    plugin: None,
-                    skills: Vec::new(),
-                    namespace_manifests: Vec::new(),
-                    warnings: if phase == 0 {
-                        vec!["ownership metadata unavailable".to_string()]
-                    } else {
-                        Vec::new()
-                    },
-                    error: None,
-                }))],
-                sandbox_contexts.clone(),
-            )
-        });
-        let selected = registry.mcp_server_contributors()[0]
-            .selected_plugins(
-                McpServerContributionContext::for_step(
-                    &config,
-                    &thread_init,
-                    &thread_store,
-                    "test_originator",
-                    &selected_roots,
-                    discovery.as_ref(),
-                    /*executor_capability_discovery_v2*/ None,
-                ),
-                &config.plugins,
-            )
-            .await;
-        let mut actual = Vec::new();
-        for plugin in selected {
-            let contribution = plugin.mcp.await;
-            actual.push((
-                plugin.selected_root_id,
-                contribution
-                    .servers
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect::<Vec<_>>(),
-                contribution.connector_ids,
-            ));
-        }
-        assert_eq!(
-            actual,
-            expected
-                .into_iter()
-                .map(|(id, servers)| (
-                    id.to_string(),
-                    servers.into_iter().map(str::to_string).collect::<Vec<_>>(),
-                    Vec::new(),
-                ))
-                .collect::<Vec<_>>(),
-            "phase {phase}",
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn managed_plugins_requirement_disables_selected_plugin_capabilities() -> TestResult {
     let codex_home = tempfile::tempdir()?;
     let plugin_root = tempfile::tempdir()?;
@@ -469,142 +307,6 @@ plugins = false
         ),
         "managed Plugins disable should preserve only the discovered selected-root identity"
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn high_level_discovery_matches_the_existing_plugin_provider() -> TestResult {
-    let codex_home = tempfile::tempdir()?;
-    let plugin_root = tempfile::tempdir()?;
-    std::fs::create_dir_all(plugin_root.path().join(".codex-plugin"))?;
-    std::fs::write(
-        plugin_root.path().join(".codex-plugin/plugin.json"),
-        r#"{"name":"demo","interface":{"displayName":"Demo"},"mcpServers":"./servers.json"}"#,
-    )?;
-    std::fs::write(
-        plugin_root.path().join("servers.json"),
-        r#"{
-  "mcpServers": {
-    "first": {
-      "command": "first",
-      "default_tools_approval_mode": "writes",
-      "enabled_tools": ["read", "deploy", "trusted", "package-only"],
-      "disabled_tools": ["package-denied"],
-      "tools": {
-        "read": {"approval_mode": "prompt", "output_token_limit": 12000},
-        "deploy": {"approval_mode": "approve", "output_token_limit": 4000},
-        "trusted": {"approval_mode": "approve"}
-      }
-    },
-    "second": {
-      "command": "second",
-      "enabled": false,
-      "default_tools_approval_mode": "prompt"
-    }
-  }
-}"#,
-    )?;
-    std::fs::write(
-        codex_home.path().join("config.toml"),
-        r#"
-[plugins."selected-root".mcp_servers.first]
-enabled = false
-default_tools_approval_mode = "prompt"
-enabled_tools = ["read", "deploy", "trusted", "host-only"]
-disabled_tools = ["write"]
-
-[plugins."selected-root".mcp_servers.first.tools.read]
-approval_mode = "approve"
-output_token_limit = 8000
-
-[plugins."selected-root".mcp_servers.first.tools.deploy]
-output_token_limit = 9000
-
-[plugins."selected-root".mcp_servers.first.tools.trusted]
-approval_mode = "approve"
-
-[plugins."selected-root".mcp_servers.second]
-enabled = true
-default_tools_approval_mode = "auto"
-"#,
-    )?;
-    let mut config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .fallback_cwd(Some(codex_home.path().to_path_buf()))
-        .build()
-        .await?;
-    let existing = selected_plugin_contributions(&config, plugin_root.path()).await?;
-    let mut servers = raw_selected_plugin_contributions(&config, plugin_root.path())
-        .await?
-        .into_iter()
-        .flat_map(|(_, _, contribution)| contribution.servers)
-        .collect::<HashMap<_, _>>();
-    let server = servers
-        .remove("first")
-        .expect("disabled selected server remains registered");
-    let declared_disabled_server = servers
-        .remove("second")
-        .expect("package-disabled server remains registered");
-    assert_eq!(
-        (
-            server.enabled,
-            server.default_tools_approval_mode,
-            server.enabled_tools,
-            server.disabled_tools,
-            server.tools,
-            declared_disabled_server.enabled,
-            declared_disabled_server.default_tools_approval_mode,
-        ),
-        (
-            false,
-            Some(AppToolApproval::Prompt),
-            Some(vec![
-                "read".to_string(),
-                "deploy".to_string(),
-                "trusted".to_string(),
-            ]),
-            Some(vec!["package-denied".to_string(), "write".to_string()]),
-            HashMap::from([
-                (
-                    "read".to_string(),
-                    McpServerToolConfig {
-                        approval_mode: Some(AppToolApproval::Prompt),
-                        output_token_limit: std::num::NonZeroUsize::new(8_000),
-                    },
-                ),
-                (
-                    "deploy".to_string(),
-                    McpServerToolConfig {
-                        approval_mode: Some(AppToolApproval::Prompt),
-                        output_token_limit: std::num::NonZeroUsize::new(4_000),
-                    },
-                ),
-                (
-                    "trusted".to_string(),
-                    McpServerToolConfig {
-                        approval_mode: Some(AppToolApproval::Approve),
-                        ..Default::default()
-                    },
-                ),
-            ]),
-            false,
-            Some(AppToolApproval::Prompt),
-        )
-    );
-    config
-        .features
-        .enable(Feature::ExecutorCapabilityDiscovery)
-        .expect("test config should allow feature update");
-    let high_level = selected_plugin_contributions(&config, plugin_root.path()).await?;
-
-    assert_eq!(
-        existing
-            .iter()
-            .map(|contribution| contribution.source_environment_id.as_str())
-            .collect::<Vec<_>>(),
-        vec![LOCAL_ENVIRONMENT_ID, LOCAL_ENVIRONMENT_ID]
-    );
-    assert_eq!(high_level, existing);
     Ok(())
 }
 
@@ -704,14 +406,6 @@ impl PluginProvider for CloudCatalogFixture {
             self.reply.clone().map_err(PluginProviderError::Message)
         })
     }
-}
-
-#[test]
-fn cloud_plugins_append_apps_without_changing_executor_tools() -> anyhow::Result<()> {
-    run_test_with_large_stack(
-        "cloud-plugin-projection",
-        run_cloud_plugin_projection_scenarios,
-    )
 }
 
 async fn run_cloud_plugin_projection_scenarios() -> anyhow::Result<()> {

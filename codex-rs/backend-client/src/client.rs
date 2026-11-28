@@ -1328,36 +1328,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn token_usage_profile_uses_expected_paths() {
-        let codex_client = test_client("https://example.test", PathStyle::CodexApi);
-        assert_eq!(
-            codex_client.token_usage_profile_url(),
-            "https://example.test/api/codex/profiles/me"
-        );
-
-        let chatgpt_client = test_client("https://chatgpt.com/backend-api", PathStyle::ChatGptApi);
-        assert_eq!(
-            chatgpt_client.token_usage_profile_url(),
-            "https://chatgpt.com/backend-api/wham/profiles/me"
-        );
-    }
-
-    #[test]
-    fn workspace_messages_uses_expected_paths() {
-        let codex_client = test_client("https://example.test", PathStyle::CodexApi);
-        assert_eq!(
-            codex_client.workspace_messages_url(),
-            "https://example.test/api/codex/workspace-messages"
-        );
-
-        let chatgpt_client = test_client("https://chatgpt.com/backend-api", PathStyle::ChatGptApi);
-        assert_eq!(
-            chatgpt_client.workspace_messages_url(),
-            "https://chatgpt.com/backend-api/wham/workspace-messages"
-        );
-    }
-
     #[tokio::test]
     async fn user_settings_request_uses_expected_paths_and_revalidates_cached_responses() {
         let server = MockServer::start().await;

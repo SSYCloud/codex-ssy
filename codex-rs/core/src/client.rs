@@ -851,7 +851,7 @@ impl ModelClient {
     fn uses_shengsuanyun_auth(&self) -> bool {
         self.auth_manager()
             .and_then(|auth_manager| auth_manager.auth_mode())
-            .is_some_and(|auth_mode| auth_mode.has_shengsuanyun_account())
+            .is_some_and(codex_models_manager::AuthMode::has_shengsuanyun_account)
     }
 
     fn auth_owner_generation(&self) -> Option<u64> {

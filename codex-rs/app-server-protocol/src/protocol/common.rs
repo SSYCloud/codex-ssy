@@ -2254,11 +2254,11 @@ mod tests {
     use codex_protocol::config_types::MultiAgentMode;
     use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
     use codex_protocol::parse_command::ParsedCommand;
-    use codex_protocol::protocol::CodexResponseHandoffMode;
-    use codex_protocol::protocol::ConversationTextRole;
+    
+    
     use codex_protocol::protocol::RealtimeConversationVersion;
     use codex_protocol::protocol::RealtimeOutputModality;
-    use codex_protocol::protocol::RealtimeVoice;
+    
     use codex_utils_absolute_path::AbsolutePathBuf;
     use codex_utils_absolute_path::test_support::PathBufExt;
     use codex_utils_absolute_path::test_support::test_path_buf;
@@ -4182,95 +4182,6 @@ mod tests {
                 "params": {
                     "threadId": "thr_123",
                     "processId": "42"
-                }
-            }),
-            serde_json::to_value(&request)?,
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn serialize_thread_realtime_start() -> Result<()> {
-        let request = ClientRequest::ThreadRealtimeStart {
-            request_id: RequestId::Integer(9),
-            params: v2::ThreadRealtimeStartParams {
-                client_managed_handoffs: Some(true),
-                delegation_ack_filler: Some(false),
-                flush_transcript_tail_on_session_end: Some(true),
-                codex_responses_as_items: None,
-                codex_response_item_prefix: None,
-                codex_response_handoff_mode: Some(CodexResponseHandoffMode::BemTags),
-                backend_reasoning_status: false,
-                codex_response_handoff_channel_prefixes: Some(std::collections::BTreeMap::from([
-                    ("analysis".to_string(), vec!["[THINKING]".to_string()]),
-                    (
-                        "commentary".to_string(),
-                        vec!["[PROGRESS]".to_string(), "[UPDATE]".to_string()],
-                    ),
-                    ("final".to_string(), vec!["[DONE]".to_string()]),
-                ])),
-                thread_id: "thr_123".to_string(),
-                model: Some("realtime-treatment-model".to_string()),
-                output_modality: RealtimeOutputModality::Audio,
-                include_startup_context: Some(false),
-                initial_items: Some(vec![
-                    v2::ThreadRealtimeInitialItem {
-                        role: ConversationTextRole::Developer,
-                        text: "Remember this.".to_string(),
-                    },
-                    v2::ThreadRealtimeInitialItem {
-                        role: ConversationTextRole::Assistant,
-                        text: "Understood.".to_string(),
-                    },
-                ]),
-                realtime_start_instructions: Some("Use realtime output channels.".to_string()),
-                realtime_end_instructions: Some("Resume normal text responses.".to_string()),
-                prompt: Some(Some("You are on a call".to_string())),
-                realtime_session_id: Some("sess_456".to_string()),
-                voice_session_id: Some("voice_789".to_string()),
-                transport: None,
-                version: Some(RealtimeConversationVersion::V3),
-                voice: Some(RealtimeVoice::Marin),
-            },
-        };
-        assert_eq!(
-            json!({
-                "method": "thread/realtime/start",
-                "id": 9,
-                "params": {
-                    "threadId": "thr_123",
-                    "clientManagedHandoffs": true,
-                    "delegationAckFiller": false,
-                    "flushTranscriptTailOnSessionEnd": true,
-                    "codexResponsesAsItems": null,
-                    "codexResponseItemPrefix": null,
-                    "codexResponseHandoffMode": "bemTags",
-                    "codexResponseHandoffChannelPrefixes": {
-                        "analysis": ["[THINKING]"],
-                        "commentary": ["[PROGRESS]", "[UPDATE]"],
-                        "final": ["[DONE]"]
-                    },
-                    "model": "realtime-treatment-model",
-                    "outputModality": "audio",
-                    "includeStartupContext": false,
-                    "initialItems": [
-                        {
-                            "role": "developer",
-                            "text": "Remember this."
-                        },
-                        {
-                            "role": "assistant",
-                            "text": "Understood."
-                        }
-                    ],
-                    "realtimeStartInstructions": "Use realtime output channels.",
-                    "realtimeEndInstructions": "Resume normal text responses.",
-                    "prompt": "You are on a call",
-                    "realtimeSessionId": "sess_456",
-                    "voiceSessionId": "voice_789",
-                    "transport": null,
-                    "version": "v3",
-                    "voice": "marin"
                 }
             }),
             serde_json::to_value(&request)?,

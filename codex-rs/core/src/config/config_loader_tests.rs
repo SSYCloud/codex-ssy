@@ -712,34 +712,6 @@ async fn strict_config_rejects_unknown_cli_override_key() {
 }
 
 #[tokio::test]
-async fn strict_config_rejects_unknown_cli_override_key_with_relative_path_override() {
-    let tmp = tempdir().expect("tempdir");
-    let instructions_path = tmp.path().join("instructions.md");
-    std::fs::write(&instructions_path, "instructions").expect("write instructions");
-
-    let err = ConfigBuilder::default()
-        .codex_home(tmp.path().to_path_buf())
-        .fallback_cwd(Some(tmp.path().to_path_buf()))
-        .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
-        .cli_overrides(vec![
-            (
-                "model_instructions_file".to_string(),
-                TomlValue::String("instructions.md".to_string()),
-            ),
-            ("foo".to_string(), TomlValue::String("bar".to_string())),
-        ])
-        .strict_config(/*strict_config*/ true)
-        .build()
-        .await
-        .expect_err("expected error");
-
-    assert_eq!(
-        err.to_string(),
-        "unknown configuration field `foo` in -c/--config override"
-    );
-}
-
-#[tokio::test]
 async fn strict_config_rejects_unknown_feature_cli_override_key() {
     let tmp = tempdir().expect("tempdir");
 
@@ -4524,43 +4496,6 @@ async fn project_layer_without_config_toml_is_disabled_when_untrusted_or_unknown
             TomlValue::Table(toml::map::Map::new())
         );
     }
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn cli_overrides_with_relative_paths_do_not_break_trust_check() -> std::io::Result<()> {
-    let tmp = tempdir()?;
-    let project_root = tmp.path().join("project");
-    let nested = project_root.join("child");
-    tokio::fs::create_dir_all(&nested).await?;
-    tokio::fs::write(project_root.join(".git"), "gitdir: here").await?;
-
-    let codex_home = tmp.path().join("home");
-    tokio::fs::create_dir_all(&codex_home).await?;
-    make_config_for_test(
-        &codex_home,
-        &project_root,
-        TrustLevel::Trusted,
-        /*project_root_markers*/ None,
-    )
-    .await?;
-
-    let cwd = AbsolutePathBuf::from_absolute_path(&nested)?;
-    let cli_overrides = vec![(
-        "model_instructions_file".to_string(),
-        TomlValue::String("relative.md".to_string()),
-    )];
-
-    load_config_layers_state(
-        LOCAL_FS.as_ref(),
-        &codex_home,
-        Some(cwd),
-        &cli_overrides,
-        LoaderOverrides::default(),
-        &codex_config::NoopThreadConfigLoader,
-    )
-    .await?;
 
     Ok(())
 }

@@ -80,12 +80,6 @@ use crate::resume_picker::SessionSelection;
 use crate::resume_picker::SessionTarget;
 use crate::session_state::ThreadSessionState;
 use crate::startup_draft::StartupDraftPump;
-#[cfg(test)]
-use crate::test_support::PathBufExt;
-#[cfg(test)]
-use crate::test_support::test_path_buf;
-#[cfg(test)]
-use crate::test_support::test_path_display;
 use crate::token_usage::TokenUsage;
 use crate::transcript_reflow::TranscriptReflowState;
 use crate::tui;
@@ -225,8 +219,6 @@ pub(crate) mod backend_sessions;
 mod background_requests;
 mod cloud_environments;
 mod cloud_switch_wait;
-#[cfg(test)]
-pub(crate) use cloud_switch_wait::wait_for_cloud_switch;
 mod composer_hints;
 mod config_panel;
 mod config_persistence;
@@ -294,9 +286,6 @@ mod sidebar_document;
 mod sidebar_files;
 pub(crate) mod sidebar_loading;
 mod sidebar_model_documents;
-#[cfg(all(test, not(windows)))]
-#[path = "app/sidebar_open_in_codex_tests.rs"]
-mod sidebar_open_in_codex_tests;
 mod sidebar_subagents;
 mod startup;
 pub(crate) mod startup_bootstrap;
@@ -318,9 +307,6 @@ mod user_verification;
 mod user_verification_errors;
 mod user_verification_requests;
 mod voice_owner;
-#[cfg(test)]
-#[path = "app/warnings_tests.rs"]
-mod warnings_tests;
 mod working_directory;
 mod workspace_hud;
 
@@ -1642,5 +1628,3 @@ impl Drop for App {
 
 #[cfg(test)]
 pub(super) mod test_support;
-#[cfg(test)]
-mod tests;

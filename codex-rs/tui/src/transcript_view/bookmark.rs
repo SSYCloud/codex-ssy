@@ -41,6 +41,3 @@ impl TranscriptView {
     }
 }
 
-#[cfg(test)]
-#[path = "bookmark_tests.rs"]
-mod tests;

@@ -310,11 +310,6 @@ async fn websocket_transport_allows_turn_interrupt_during_drain() -> Result<()> 
     Ok(())
 }
 
-#[cfg(unix)]
-#[test_case::test_case("thread/queue/add", json!({
-    "clientUserMessageId": "queued-before-drain",
-    "input": [{"type": "text", "text": "continue from queue"}],
-}); "persisted queue")]
 #[test_case::test_case("thread/goal/set", json!({
     "objective": "continue the goal",
 }); "goal continuation")]

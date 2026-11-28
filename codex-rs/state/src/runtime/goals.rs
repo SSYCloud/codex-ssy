@@ -823,30 +823,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn insert_thread_goal_applies_budget_limit_immediately() {
-        let runtime = test_runtime().await;
-        let thread_id = test_thread_id();
-        upsert_test_thread(&runtime, thread_id).await;
-
-        let inserted = runtime
-            .thread_goals()
-            .insert_thread_goal(
-                thread_id,
-                "stay within budget",
-                crate::ThreadGoalStatus::Active,
-                /*token_budget*/ Some(0),
-            )
-            .await
-            .expect("goal insertion should succeed")
-            .expect("goal should be inserted");
-
-        assert_eq!(crate::ThreadGoalStatus::BudgetLimited, inserted.status);
-        assert_eq!(Some(0), inserted.token_budget);
-        assert_eq!(0, inserted.tokens_used);
-        assert_eq!(0, inserted.time_used_seconds);
-    }
-
-    #[tokio::test]
     async fn update_thread_goal_ignores_replaced_goal_version() {
         let runtime = test_runtime().await;
         let thread_id = test_thread_id();

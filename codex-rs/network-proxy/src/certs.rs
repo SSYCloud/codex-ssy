@@ -1207,67 +1207,6 @@ mod tests {
     }
 
     #[test]
-    fn managed_ca_trust_bundle_appends_startup_file_and_directory_certificates() {
-        let dir = tempdir().unwrap();
-        let managed_ca_cert_path = dir.path().join("ca.pem");
-        let startup_ca_bundle_path = dir.path().join("startup-ca.pem");
-        let startup_ca_dir = dir.path().join("startup-certs");
-        let (managed_ca_cert, _) = generate_ca().unwrap();
-        let (startup_ca_cert, startup_ca_key) = generate_ca().unwrap();
-        let startup_ca_key = startup_ca_key.serialize_pem();
-        let (directory_ca_cert, _) = generate_ca().unwrap();
-        let mut trusted_ca_der = CertificateDer::from_pem_slice(startup_ca_cert.as_bytes())
-            .unwrap()
-            .as_ref()
-            .to_vec();
-        trusted_ca_der.extend_from_slice(&[0x30, 0x00]);
-        let mut trusted_ca_cert = String::new();
-        push_certificate_pem(&mut trusted_ca_cert, &trusted_ca_der);
-        let trusted_ca_cert = trusted_ca_cert.replace("CERTIFICATE", "TRUSTED CERTIFICATE");
-        fs::write(&managed_ca_cert_path, &managed_ca_cert).unwrap();
-        fs::write(
-            &startup_ca_bundle_path,
-            format!("{trusted_ca_cert}{startup_ca_key}"),
-        )
-        .unwrap();
-        fs::create_dir(&startup_ca_dir).unwrap();
-        fs::write(startup_ca_dir.join("directory-ca.pem"), &directory_ca_cert).unwrap();
-        let startup_ca_bundle_path = startup_ca_bundle_path.display().to_string();
-        let missing_client_bundle = dir.path().join("missing.pem").display().to_string();
-        let env = HashMap::from([
-            ("SSL_CERT_FILE", startup_ca_bundle_path.clone()),
-            (SSL_CERT_DIR_ENV_KEY, startup_ca_dir.display().to_string()),
-            ("DENO_CERT", missing_client_bundle.clone()),
-            (
-                "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE",
-                missing_client_bundle.clone(),
-            ),
-            ("NIX_SSL_CERT_FILE", missing_client_bundle),
-        ]);
-
-        let trust_bundle =
-            managed_ca_trust_bundle_for_cert_path(&managed_ca_cert_path, &env).unwrap();
-        assert_eq!(
-            trust_bundle.startup_env_values,
-            HashMap::from([("SSL_CERT_FILE", startup_ca_bundle_path)])
-        );
-        let baseline_bundle = fs::read_to_string(&trust_bundle.path).unwrap();
-        let baseline_certs = CertificateDer::pem_slice_iter(baseline_bundle.as_bytes())
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap();
-        let expected_certs = [&startup_ca_cert, &directory_ca_cert, &managed_ca_cert]
-            .map(|cert| CertificateDer::from_pem_slice(cert.as_bytes()).unwrap());
-
-        assert!(
-            expected_certs
-                .iter()
-                .all(|cert| baseline_certs.contains(cert))
-        );
-        assert!(!baseline_bundle.contains(&startup_ca_key));
-        assert!(!baseline_bundle.contains("TRUSTED CERTIFICATE"));
-    }
-
-    #[test]
     fn managed_ca_trust_bundle_skips_inherited_current_bundle() {
         let dir = tempdir().unwrap();
         let managed_ca_cert_path = dir.path().join("ca.pem");

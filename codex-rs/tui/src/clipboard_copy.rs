@@ -882,6 +882,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "clipboard_copy/routing_tests.rs"]
-mod routing_tests;

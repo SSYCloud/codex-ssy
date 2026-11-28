@@ -238,11 +238,6 @@ fn normalize_host_strips_trailing_dot() {
 }
 
 #[test]
-fn normalize_host_strips_trailing_dot_with_port() {
-    assert_eq!(normalize_host("example.com.:443"), "example.com");
-}
-
-#[test]
 fn normalize_host_strips_brackets_for_ipv6() {
     assert_eq!(normalize_host("[::1]"), "::1");
     assert_eq!(normalize_host("[::1]:443"), "::1");

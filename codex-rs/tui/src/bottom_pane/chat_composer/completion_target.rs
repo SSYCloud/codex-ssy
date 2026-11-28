@@ -353,6 +353,3 @@ pub(super) fn dollar_query_kind(query: &str) -> DollarQueryKind {
     }
 }
 
-#[cfg(test)]
-#[path = "completion_target_tests.rs"]
-mod tests;

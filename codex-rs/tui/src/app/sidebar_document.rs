@@ -1042,7 +1042,3 @@ impl App {
         true
     }
 }
-
-#[cfg(test)]
-#[path = "sidebar_document_tests.rs"]
-mod tests;

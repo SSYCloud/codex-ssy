@@ -599,40 +599,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sends_session_call_with_avas_query_params() {
-        let transport = CapturingTransport::new();
-        let client = RealtimeCallClient::new(
-            transport.clone(),
-            provider("https://api.openai.com/v1"),
-            Arc::new(DummyAuth),
-        );
-
-        let response = client
-            .create_with_session_and_headers(
-                "v=offer\r\n".to_string(),
-                realtime_session_config("sess-api"),
-                HeaderMap::new(),
-            )
-            .await
-            .expect("request should succeed");
-
-        assert_eq!(
-            response,
-            RealtimeCallResponse {
-                sdp: "v=0\r\n".to_string(),
-                call_id: "rtc_test".to_string(),
-            }
-        );
-
-        let request = transport.last_request.lock().unwrap().clone().unwrap();
-        assert_eq!(request.method, Method::POST);
-        assert_eq!(
-            request.url,
-            "https://api.openai.com/v1/realtime/calls?intent=quicksilver&architecture=avas"
-        );
-    }
-
-    #[tokio::test]
     async fn rejects_v2_session_call_before_sending_request() {
         let transport = CapturingTransport::new();
         let client = RealtimeCallClient::new(

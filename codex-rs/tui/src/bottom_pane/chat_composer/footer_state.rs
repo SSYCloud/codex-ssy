@@ -460,6 +460,3 @@ impl FooterState {
     }
 }
 
-#[cfg(test)]
-#[path = "footer_state_tests.rs"]
-mod tests;

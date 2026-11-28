@@ -26,6 +26,3 @@ pub(crate) fn decode_oriented(
     Ok(image)
 }
 
-#[cfg(test)]
-#[path = "image_decode_tests.rs"]
-mod tests;

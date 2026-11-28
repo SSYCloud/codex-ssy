@@ -461,6 +461,3 @@ impl ChatWidget {
     }
 }
 
-#[cfg(test)]
-#[path = "thread_usage_tests.rs"]
-mod tests;

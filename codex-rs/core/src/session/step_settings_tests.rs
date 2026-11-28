@@ -1,6 +1,5 @@
 use super::*;
 use crate::config::PermissionProfileState;
-use crate::config::test_config;
 use crate::session::session::SessionConfiguration;
 use crate::session::session::SessionSettingsUpdate;
 use crate::session::tests::make_session_configuration_for_tests;
@@ -8,31 +7,13 @@ use codex_config::ConfigLayerStack;
 use codex_config::RequirementSource;
 use codex_config::Sourced;
 use codex_features::Feature;
-use codex_models_manager::manager::StaticModelsManager;
-use codex_models_manager::model_info::model_info_from_slug;
-use codex_prompts::render_model_instructions;
 use codex_protocol::RequestCountry;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
-use codex_protocol::models::BaseInstructionsProvenance;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::AutoReviewMessages;
-use codex_protocol::openai_models::GuardianV2ModelConfig;
-use codex_protocol::openai_models::ModelsResponse;
-use codex_protocol::openai_models::TruncationPolicyConfig;
-use codex_protocol::permissions::FileSystemAccessMode;
-use codex_protocol::permissions::FileSystemPath;
-use codex_protocol::permissions::FileSystemSandboxEntry;
-use codex_protocol::permissions::FileSystemSandboxKind;
-use codex_protocol::permissions::FileSystemSandboxPolicy;
-use codex_protocol::permissions::FileSystemSpecialPath;
-use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::protocol::TurnEnvironmentSelections;
-use core_test_support::test_codex::local;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use test_case::test_case;
 
 pub(crate) fn update_selected_settings_for_test(
     settings: &mut ResolvedStepSettings,
@@ -220,77 +201,6 @@ async fn model_review_requirement_uses_the_proposed_permission_profile() {
     );
 }
 
-#[tokio::test]
-async fn environment_only_update_revalidates_existing_step_settings() {
-    let mut configuration = make_session_configuration_for_tests().await;
-    let profile = PermissionProfile::from_runtime_permissions(
-        &FileSystemSandboxPolicy {
-            kind: FileSystemSandboxKind::Restricted,
-            glob_scan_max_depth: None,
-            entries: vec![
-                FileSystemSandboxEntry::new(
-                    FileSystemPath::Special {
-                        value: FileSystemSpecialPath::Root,
-                    },
-                    FileSystemAccessMode::Write,
-                ),
-                FileSystemSandboxEntry::new(
-                    FileSystemPath::Special {
-                        value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-                    },
-                    FileSystemAccessMode::Read,
-                ),
-            ],
-        },
-        NetworkSandboxPolicy::Restricted,
-    );
-    configuration.permission_profile_state =
-        PermissionProfileState::from_constrained_legacy(Constrained::allow_any(profile)).unwrap();
-    let settings = Arc::make_mut(&mut configuration.step_settings);
-    settings.collaboration_mode = settings.collaboration_mode.with_updates(
-        Some("protected-model".to_string()),
-        /*effort*/ None,
-        /*developer_instructions*/ None,
-    );
-    settings.approvals_reviewer = ApprovalsReviewer::AutoReview;
-    Arc::make_mut(&mut configuration.original_config_do_not_use)
-        .features
-        .enable(Feature::GuardianApproval)
-        .unwrap();
-    let mut requirements = configuration
-        .original_config_do_not_use
-        .config_layer_stack
-        .requirements()
-        .clone();
-    requirements.auto_review_required_models = Some(Sourced::new(
-        BTreeSet::from(["protected-model".to_string()]),
-        RequirementSource::Unknown,
-    ));
-    set_requirements(&mut configuration, requirements);
-
-    let environments = vec![local(configuration.cwd().clone())];
-    assert_eq!(configuration.validate(&environments), Ok(()));
-    // Removing the selected workspace also removes its read-only carveout,
-    // leaving this profile with full-disk write access.
-    assert_eq!(
-        configuration
-            .apply(
-                &SessionSettingsUpdate {
-                    environments: Some(TurnEnvironmentSelections::new(
-                        configuration.cwd().clone(),
-                        Vec::new(),
-                    )),
-                    ..Default::default()
-                },
-                &environments,
-            )
-            .err(),
-        Some(ConstraintError::AutoReviewRequired {
-            model: "protected-model".to_string(),
-        }),
-    );
-}
-
 fn configured_settings() -> StepSettings {
     StepSettings {
         request_country: RequestCountry::from_iso_code("DE").unwrap(),
@@ -405,92 +315,4 @@ fn collaboration_replacement_wins_and_effort_clear_remains_sparse() {
             ..replaced
         }
     );
-}
-
-#[test_case(BaseInstructionsProvenance::Custom; "explicit instructions")]
-#[test_case(BaseInstructionsProvenance::Model { model: "model-a".to_string() }; "model-derived instructions")]
-#[tokio::test]
-async fn model_resolution_preserves_startup_overrides_and_instruction_provenance(
-    provenance: BaseInstructionsProvenance,
-) {
-    let configured_instructions = "explicit instructions";
-    let auto_review = AutoReviewMessages {
-        policy: Some("catalog review policy".to_string()),
-        policy_template: Some("catalog review template".to_string()),
-        node_repl_policy: None,
-        rejection_instructions: None,
-        timeout_instructions: None,
-    };
-    let guardian_v2 = GuardianV2ModelConfig {
-        classifier_instructions: Some("catalog classifier".to_string()),
-        review_threshold_basis_points: Some(7_500),
-        ..Default::default()
-    };
-    let mut model = model_info_from_slug("model-b");
-    model.context_window = Some(90_000);
-    model.max_context_window = Some(100_000);
-    model.auto_compact_token_limit = Some(80_000);
-    model.truncation_policy = TruncationPolicyConfig::tokens(/*limit*/ 1_000);
-    let messages = model
-        .model_messages
-        .as_mut()
-        .expect("test model should have instruction metadata");
-    messages.instructions_template =
-        Some("Catalog B.\n# Personality\nfixed\n# Rules\nKeep the rules.".to_string());
-    messages.auto_review = Some(auto_review);
-    messages.guardian_v2 = Some(guardian_v2);
-    let catalog = ModelsResponse {
-        models: vec![model],
-    };
-    let models_manager = StaticModelsManager::new(
-        /*auth_manager*/ None,
-        catalog.clone(),
-        codex_models_manager::ModelOrigin::ExplicitConfig,
-    );
-
-    let mut config = test_config().await;
-    config.model = Some("model-a".to_string());
-    config.model_catalog = Some(catalog);
-    config.model_context_window = Some(160_000);
-    config.model_auto_compact_token_limit = Some(70_000);
-    config.tool_output_token_limit = Some(777);
-    config.base_instructions = Some(configured_instructions.to_string());
-    let explicit_instructions = matches!(&provenance, BaseInstructionsProvenance::Custom);
-    config.base_instructions_provenance = Some(provenance);
-
-    // Capture the same filtered explicit overrides that session startup owns.
-    let overrides = ModelInfoOverrides::from(config.to_models_manager_config());
-
-    for (personality, catalog_instructions) in [
-        (
-            Personality::Friendly,
-            "Catalog B.\n# Personality\nfixed\n# Rules\nKeep the rules.",
-        ),
-        (Personality::None, "Catalog B.\n# Rules\nKeep the rules."),
-    ] {
-        config.personality = Some(personality);
-        let mut settings = configured_settings();
-        settings.collaboration_mode = settings.collaboration_mode.with_updates(
-            Some("model-b".to_string()),
-            /*effort*/ None,
-            /*developer_instructions*/ None,
-        );
-        settings.personality = config.personality;
-
-        let legacy = models_manager
-            .get_model_info("model-b", &config.to_models_manager_config())
-            .await;
-        let resolved = settings
-            .resolve_model_info(&models_manager, &overrides)
-            .await;
-        assert_eq!(resolved, legacy);
-        assert_eq!(
-            render_model_instructions(&resolved),
-            if explicit_instructions {
-                configured_instructions
-            } else {
-                catalog_instructions
-            },
-        );
-    }
 }

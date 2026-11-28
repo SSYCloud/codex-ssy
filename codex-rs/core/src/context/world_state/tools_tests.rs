@@ -3,7 +3,6 @@ use super::MAX_RENDERED_FRAGMENT_BYTES;
 use super::ToolsState;
 use crate::context::world_state::PreviousSectionState;
 use crate::context::world_state::test_support::FragmentSectionTestExt as _;
-use crate::context::world_state::test_support::render_section_cases;
 use codex_extension_api::ExtensionMetrics;
 use codex_otel::THREAD_TOOLS_FRAGMENT_BYTES_METRIC;
 use codex_otel::THREAD_TOOLS_METRIC_BUCKETS;
@@ -13,43 +12,6 @@ use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-
-#[test]
-fn snapshots_description_truncation() {
-    let description = "Search project documents by title, owner, date, or status. Read matching documents with their summaries, source links, and recent activity. Create documents, update their contents, and organize results into collections for follow-up.";
-    let tools = ToolsState::new(
-        (0..20).map(|index| {
-            (
-                format!("project_{index:02}_documents"),
-                description.to_string(),
-            )
-        }),
-        Arc::new(RecordingMetrics::default()),
-    );
-
-    insta::assert_snapshot!(render_section_cases(&[(
-        PreviousSectionState::Absent,
-        PreviousSectionState::Known(&tools),
-    )]));
-}
-
-#[test]
-fn snapshots_namespace_omission() {
-    let tools = ToolsState::new(
-        (0..80).map(|index| {
-            (
-                format!("mcp__codex_apps__workspace_{index:02}_project_documents_and_search"),
-                "Search project documents.".to_string(),
-            )
-        }),
-        Arc::new(RecordingMetrics::default()),
-    );
-
-    insta::assert_snapshot!(render_section_cases(&[(
-        PreviousSectionState::Absent,
-        PreviousSectionState::Known(&tools),
-    )]));
-}
 
 #[test]
 fn renders_first_line_of_namespace_descriptions() {

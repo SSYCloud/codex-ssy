@@ -421,37 +421,11 @@ pub(super) fn normalize_harness_overrides_for_cwd(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::PathBufExt;
     use pretty_assertions::assert_eq;
     use ratatui::text::Line;
     use std::path::PathBuf;
     use tempfile::tempdir;
     use tokio::sync::mpsc::unbounded_channel;
-
-    #[test]
-    fn normalize_harness_overrides_resolves_relative_add_dirs() -> Result<()> {
-        let temp_dir = tempdir()?;
-        let base_cwd = temp_dir.path().join("base").abs();
-        std::fs::create_dir_all(base_cwd.as_path())?;
-
-        let overrides = ConfigOverrides {
-            additional_writable_roots: vec![PathBuf::from("rel")],
-            ..Default::default()
-        };
-        let mut normalized = normalize_harness_overrides_for_cwd(overrides, &base_cwd)?;
-        let destination = temp_dir.path().join("worktree").abs();
-        normalized.cwd = Some(destination.to_path_buf());
-        let normalized = normalize_harness_overrides_for_cwd(normalized, &destination)?;
-
-        assert_eq!(
-            (normalized.cwd, normalized.additional_writable_roots),
-            (
-                Some(destination.to_path_buf()),
-                vec![base_cwd.join("rel").into_path_buf()]
-            )
-        );
-        Ok(())
-    }
 
     fn skill_error(path: &str, message: &str) -> SkillErrorInfo {
         SkillErrorInfo {

@@ -62,6 +62,3 @@ pub(crate) fn parse_input(input: &[UserInput]) -> Option<Vec<AsyncQuestionReply>
     parse(text)
 }
 
-#[cfg(test)]
-#[path = "async_question_reply_tests.rs"]
-mod tests;

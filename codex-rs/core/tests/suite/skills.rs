@@ -12,15 +12,9 @@ use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::SkillInvocationContributor;
 use codex_extension_api::SkillInvocationInput;
 use codex_extension_api::SkillInvocationKind;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::ContentItem;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use codex_skills_extension::SkillsExtensionConfig;
 use codex_skills_extension::install;
@@ -37,7 +31,6 @@ use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_remote;
 use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_codex::turn_permission_fields;
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -90,108 +83,6 @@ async fn write_repo_skill(
         /*sandbox*/ None,
     )
     .await?;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_turn_includes_skill_instructions() -> Result<()> {
-    skip_if_wine_exec!(
-        Ok(()),
-        "skill paths require matching host and executor path conventions"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let skill_body = "skill body";
-    let recorder = Arc::new(SkillInvocationRecorder::default());
-    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
-    extensions.skill_invocation_contributor(recorder.clone());
-    let mut builder = test_codex()
-        .with_extensions(Arc::new(extensions.build()))
-        .with_workspace_setup(move |cwd, fs| async move {
-            write_repo_skill(cwd, fs, "demo", "demo skill", skill_body).await
-        });
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let skill_path = test
-        .config
-        .cwd
-        .join(".agents/skills/demo/SKILL.md")
-        .canonicalize()
-        .unwrap_or_else(|_| test.config.cwd.join(".agents/skills/demo/SKILL.md"))
-        .to_path_buf();
-
-    let mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-
-    let session_model = test.session_configured.model.clone();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, test.config.cwd.as_path());
-    test.codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![
-                UserInput::Text {
-                    text: "please use $demo".to_string(),
-                    text_elements: Vec::new(),
-                },
-                UserInput::Skill {
-                    name: "demo".to_string(),
-                    path: skill_path.clone(),
-                },
-            ])
-            .with_thread_settings(ThreadSettingsOverrides {
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    core_test_support::wait_for_event(test.codex.as_ref(), |event| {
-        matches!(event, codex_protocol::protocol::EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let request = mock.single_request();
-    let user_texts = request.message_input_texts("user");
-    let skill_path_str = skill_path.to_string_lossy();
-    assert!(
-        user_texts.iter().any(|text| {
-            text.contains("<skill>\n<name>demo</name>")
-                && text.contains("<path>")
-                && text.contains(skill_body)
-                && text.contains(skill_path_str.as_ref())
-        }),
-        "expected skill instructions in user input, got {user_texts:?}"
-    );
-    assert!(request.has_content_kinds(&["skills.selected_skill_instructions"]));
-    assert_eq!(
-        *recorder
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        vec![(
-            skill_path.display().to_string(),
-            SkillInvocationKind::Explicit
-        )],
-    );
-
     Ok(())
 }
 

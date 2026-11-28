@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
             thread_id: thread_id.clone(),
             client_user_message_id,
             input: vec![UserMessageInput::Text {
-                text: text,
+                text,
                 text_elements: vec![],
             }],
             turn_trigger: None,

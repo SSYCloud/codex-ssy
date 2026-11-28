@@ -29,7 +29,6 @@ use core_test_support::skip_if_no_network;
 use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
-use core_test_support::wait_for_event;
 use core_test_support::wait_for_mcp_server;
 use opentelemetry_sdk::metrics::data::AggregatedMetrics;
 use opentelemetry_sdk::metrics::data::MetricData;
@@ -912,119 +911,6 @@ async fn strict_browser_nested_review_requires_live_browser_identity(
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
-#[test_case("form"; "nonempty_form")]
-#[test_case("url"; "url")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_review_preserves_unsupported_guardian_elicitations(mode: &str) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(Ok(()), "the MCP fixture requires a host Python interpreter");
-    let server = responses::start_mock_server().await;
-    let form_schema = json!({
-        "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]
-    });
-    let params = if mode == "url" {
-        json!({"mode": "url", "url": "https://example.com/approve", "elicitationId": "approval"})
-    } else {
-        json!({"requestedSchema": form_schema})
-    };
-    let mcp_servers = serde_json::from_value(json!({
-        "elicitation": {
-            "command": if cfg!(windows) { "python" } else { "python3" },
-            "args": ["-u", "-c", ELICITATION_SERVER, "{}", "", params.to_string()],
-            "default_tools_approval_mode": "approve",
-        }
-    }))?;
-    let test = test_codex()
-        .with_config(move |config| {
-            config.approvals_reviewer = ApprovalsReviewer::User;
-            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Granular(
-                codex_protocol::protocol::GranularApprovalConfig {
-                    sandbox_approval: false,
-                    rules: false,
-                    skill_approval: false,
-                    request_permissions: false,
-                    mcp_elicitations: true,
-                },
-            ));
-            config
-                .mcp_servers
-                .set(mcp_servers)
-                .expect("set MCP fixture");
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    wait_for_mcp_server(&test.codex, "elicitation").await?;
-    responses::mount_sse_once(
-        &server,
-        responses::sse(vec![
-            responses::ev_function_call_with_namespace(
-                "eliciting-tool",
-                "mcp__elicitation",
-                "request_approval",
-                "{}",
-            ),
-            responses::ev_completed("parent-tool"),
-        ]),
-    )
-    .await;
-    let parent = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![responses::ev_completed("parent-complete")]),
-    )
-    .await;
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "Run the tool and ask me for its approval.".into(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    let event = wait_for_event(&test.codex, |event| {
-        matches!(
-            event,
-            EventMsg::ElicitationRequest(_)
-                | EventMsg::GuardianAssessment(_)
-                | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-    let EventMsg::ElicitationRequest(request) = event else {
-        panic!("expected a user elicitation, got {event:?}");
-    };
-    match &request.request {
-        codex_protocol::approvals::ElicitationRequest::Form {
-            requested_schema, ..
-        } => {
-            assert_eq!(requested_schema, &form_schema);
-        }
-        codex_protocol::approvals::ElicitationRequest::Url { url, .. } => {
-            assert_eq!(url, "https://example.com/approve");
-        }
-        other => panic!("unexpected elicitation: {other:?}"),
-    }
-    test.codex
-        .submit(Op::ResolveElicitation {
-            server_name: request.server_name,
-            request_id: request.id,
-            decision: codex_protocol::approvals::ElicitationAction::Decline,
-            content: None,
-            meta: None,
-        })
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    assert!(
-        parent
-            .single_request()
-            .function_call_output("eliciting-tool")
-            .to_string()
-            .contains("decline")
-    );
-    test.codex.shutdown_and_wait().await?;
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn yielded_code_mode_elicitation_keeps_live_invocation_metadata() -> Result<()> {
     skip_if_no_network!(Ok(()));

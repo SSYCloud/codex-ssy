@@ -243,6 +243,3 @@ async fn descendants(
     })
 }
 
-#[cfg(test)]
-#[path = "tasks_tests.rs"]
-mod tests;

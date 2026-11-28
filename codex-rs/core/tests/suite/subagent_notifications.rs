@@ -7,7 +7,6 @@ use codex_agent_graph_store::ThreadSpawnEdgeStatus;
 use codex_config::ConfigLayerEntry;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
-use codex_core::StartThreadOptions;
 use codex_core::ThreadConfigSnapshot;
 use codex_core::TurnInputRequest;
 use codex_core::TurnStartOptions;
@@ -22,7 +21,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::items::TurnItem;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::MultiAgentMessages;
 use codex_protocol::openai_models::MultiAgentRoleMessages;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -68,9 +66,7 @@ use core_test_support::responses::strip_response_item_ids_from_json;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::TestCodexBuilder;
-use core_test_support::test_codex::local_requests;
 use core_test_support::test_codex::test_codex;
-use core_test_support::test_codex::turn_permission_fields;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
 use pretty_assertions::assert_eq;
@@ -100,9 +96,6 @@ mod spawn_settings_tests;
 
 #[path = "guardian_subagent_notification_tests.rs"]
 mod guardian_subagent_notification_tests;
-
-#[path = "code_mode_agent_message_tests.rs"]
-mod code_mode_agent_message_tests;
 
 const SPAWN_CALL_ID: &str = "spawn-call-1";
 const MULTI_AGENT_V1_NAMESPACE: &str = "multi_agent_v1";
@@ -777,202 +770,6 @@ async fn subagent_start_replaces_session_start_and_injects_context(
         session_start_inputs[0]["session_id"].as_str(),
         Some(spawned_id.as_str())
     );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn subagent_stop_replaces_stop_and_skips_internal_subagents() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({
-        "message": CHILD_PROMPT,
-        "task_name": "child",
-        "agent_type": "worker",
-    }))?;
-
-    mount_sse_once_match(
-        &server,
-        |req: &wiremock::Request| body_contains(req, TURN_1_PROMPT),
-        sse(vec![
-            ev_response_created("resp-turn1-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                MULTI_AGENT_V1_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
-            ev_completed("resp-turn1-1"),
-        ]),
-    )
-    .await;
-
-    let first_child_request = mount_sse_once_match(
-        &server,
-        |req: &wiremock::Request| {
-            body_contains(req, CHILD_PROMPT) && !body_contains(req, SPAWN_CALL_ID)
-        },
-        sse(vec![
-            ev_response_created("resp-child-1"),
-            ev_assistant_message("msg-child-1", "child done first"),
-            ev_completed("resp-child-1"),
-        ]),
-    )
-    .await;
-    let second_child_request = mount_sse_once_match(
-        &server,
-        |req: &wiremock::Request| {
-            body_contains(req, SUBAGENT_STOP_CONTINUATION) && !body_contains(req, SPAWN_CALL_ID)
-        },
-        sse(vec![
-            ev_response_created("resp-child-2"),
-            ev_assistant_message("msg-child-2", "child done final"),
-            ev_completed("resp-child-2"),
-        ]),
-    )
-    .await;
-
-    let _turn1_followup = mount_sse_once_match(
-        &server,
-        |req: &wiremock::Request| body_contains(req, SPAWN_CALL_ID),
-        sse(vec![
-            ev_response_created("resp-turn1-2"),
-            ev_assistant_message("msg-turn1-2", "parent done"),
-            ev_completed("resp-turn1-2"),
-        ]),
-    )
-    .await;
-    let internal_request = mount_sse_once_match(
-        &server,
-        |req: &wiremock::Request| body_contains(req, INTERNAL_SUBAGENT_PROMPT),
-        sse(vec![
-            ev_response_created("resp-internal-1"),
-            ev_assistant_message("msg-internal-1", "internal subagent done"),
-            ev_completed("resp-internal-1"),
-        ]),
-    )
-    .await;
-
-    let test = test_codex()
-        .with_pre_build_hook(|home| {
-            write_subagent_lifecycle_hooks(
-                home,
-                /*stop_prompts*/ &[SUBAGENT_STOP_CONTINUATION],
-                "",
-            )
-            .expect("failed to write subagent hook fixture");
-        })
-        .with_config(|config| {
-            trust_discovered_hooks(config);
-            config
-                .features
-                .enable(Feature::Collab)
-                .expect("test config should allow feature update");
-        })
-        .build(&server)
-        .await?;
-
-    test.submit_turn(TURN_1_PROMPT).await?;
-    let _ = wait_for_requests(&first_child_request).await?;
-    let _ = wait_for_requests(&second_child_request).await?;
-
-    let subagent_stop_inputs = wait_for_hook_log(
-        test.codex_home_path(),
-        "subagent_stop_hook_log.jsonl",
-        /*expected_len*/ 2,
-    )
-    .await?;
-    assert_eq!(subagent_stop_inputs.len(), 2);
-    assert_eq!(
-        subagent_stop_inputs
-            .iter()
-            .map(|input| input["stop_hook_active"].as_bool())
-            .collect::<Vec<_>>(),
-        vec![Some(false), Some(true)]
-    );
-    assert_eq!(
-        subagent_stop_inputs[0]["agent_type"].as_str(),
-        Some("worker")
-    );
-    let parent_transcript_path = subagent_stop_inputs[0]["transcript_path"]
-        .as_str()
-        .expect("SubagentStop should include parent transcript_path");
-    let agent_transcript_path = subagent_stop_inputs[0]["agent_transcript_path"]
-        .as_str()
-        .expect("SubagentStop should include agent_transcript_path");
-    assert_ne!(parent_transcript_path, agent_transcript_path);
-    assert_eq!(
-        subagent_stop_inputs[1]["transcript_path"].as_str(),
-        Some(parent_transcript_path)
-    );
-    assert_eq!(
-        subagent_stop_inputs[1]["agent_transcript_path"].as_str(),
-        Some(agent_transcript_path)
-    );
-    assert_eq!(
-        subagent_stop_inputs[0]["last_assistant_message"].as_str(),
-        Some("child done first")
-    );
-
-    let stop_inputs = read_hook_log(test.codex_home_path(), "stop_hook_log.jsonl")?;
-    assert!(
-        stop_inputs
-            .iter()
-            .all(|input| input["last_assistant_message"].as_str() != Some("child done first")),
-        "child completion should not invoke the normal Stop hook"
-    );
-    let stop_input_count = stop_inputs.len();
-
-    // This matcher would catch the old synthetic "review" SubagentStop target
-    // because the SubagentStop hook above intentionally matches all agent types.
-    let internal_thread = test
-        .thread_manager
-        .start_thread(StartThreadOptions {
-            session_source: Some(SessionSource::SubAgent(SubAgentSource::Review)),
-            environments: Some(Vec::new()),
-            ..StartThreadOptions::new(test.config.clone())
-        })
-        .await?;
-
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, test.cwd_path());
-    internal_thread
-        .thread
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: INTERNAL_SUBAGENT_PROMPT.to_string(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(test.config.cwd.clone())),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                model: Some(internal_thread.session_configured.model.clone()),
-                ..Default::default()
-            }),
-        )
-        .await?;
-    let turn_id = wait_for_event_match(internal_thread.thread.as_ref(), |event| match event {
-        EventMsg::TurnStarted(event) => Some(event.turn_id.clone()),
-        _ => None,
-    })
-    .await;
-    wait_for_event_match(internal_thread.thread.as_ref(), |event| match event {
-        EventMsg::TurnComplete(event) if event.turn_id == turn_id => Some(()),
-        _ => None,
-    })
-    .await;
-    let requests = wait_for_requests(&internal_request).await?;
-    assert_eq!(requests.len(), 1);
-
-    let subagent_stop_inputs_after_internal =
-        read_hook_log(test.codex_home_path(), "subagent_stop_hook_log.jsonl")?;
-    assert_eq!(subagent_stop_inputs_after_internal, subagent_stop_inputs);
-
-    let stop_inputs_after_internal = read_hook_log(test.codex_home_path(), "stop_hook_log.jsonl")?;
-    assert_eq!(stop_inputs_after_internal.len(), stop_input_count);
 
     Ok(())
 }

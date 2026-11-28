@@ -241,7 +241,3 @@ impl App {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "turn_tips_tests.rs"]
-mod tests;

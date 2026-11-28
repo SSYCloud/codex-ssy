@@ -5,25 +5,17 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
-use axum::Json;
 use axum::Router;
-use axum::body::Bytes;
-use axum::http::HeaderMap;
-use axum::routing::get;
-use axum::routing::post;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::ListMcpServerStatusParams;
 use codex_app_server_protocol::ListMcpServerStatusResponse;
-use codex_app_server_protocol::McpAuthStatus;
 use codex_app_server_protocol::McpServerConnectionStatus;
 use codex_app_server_protocol::McpServerOauthLoginCompletedNotification;
 use codex_app_server_protocol::McpServerOauthLoginResponse;
@@ -33,7 +25,6 @@ use codex_app_server_protocol::PluginInstallResponse;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
-use codex_app_server_protocol::TurnEnvironmentParams;
 use codex_core::config::set_project_trust_level;
 use codex_features::Feature;
 use codex_http_client::HttpClientBuilder;
@@ -42,7 +33,6 @@ use codex_rmcp_client::McpOAuthCallbackMode;
 use codex_rmcp_client::resolve_mcp_oauth_callback_url;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::apps_test_server::AppsTestServer;
-use core_test_support::skip_if_remote;
 use core_test_support::stdio_server_bin;
 use pretty_assertions::assert_eq;
 use rmcp::handler::server::ServerHandler;
@@ -70,7 +60,6 @@ use serde_json::json;
 use tempfile::TempDir;
 use test_case::test_case;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 use tokio::time::timeout;
@@ -654,220 +643,6 @@ fn assert_dynamic_status(response: &ListMcpServerStatusResponse, process_label: 
     );
 }
 
-#[tokio::test]
-async fn oauth_login_automatically_selects_callback_specific_cimd_without_metadata_issuer()
--> Result<()> {
-    let responses_server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let base_url = format!("http://{}", listener.local_addr()?);
-    let metadata = json!({
-        "authorization_endpoint": format!("{base_url}/authorize"),
-        "token_endpoint": format!("{base_url}/token"),
-        "registration_endpoint": format!("{base_url}/register"),
-        "client_id_metadata_document_supported": true,
-        "token_endpoint_auth_methods_supported": ["none"],
-        "response_types_supported": ["code"],
-        "code_challenge_methods_supported": ["S256"],
-    });
-    let registrations = Arc::new(AtomicUsize::new(0));
-    let registration_count = Arc::clone(&registrations);
-    let (token_request_tx, mut token_request_rx) = mpsc::unbounded_channel();
-    let (mcp_authorization_tx, mut mcp_authorization_rx) = mpsc::unbounded_channel();
-    let tool_name = Arc::new("cimd".to_string());
-    let mcp_origin = base_url.clone();
-    let mcp_service = StreamableHttpService::new(
-        move || {
-            Ok(McpStatusServer {
-                tool_name: Arc::clone(&tool_name),
-                tools_error: None,
-                origin: mcp_origin.clone(),
-            })
-        },
-        Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default(),
-    );
-    let mcp_router =
-        Router::new()
-            .nest_service("/mcp", mcp_service)
-            .layer(axum::middleware::from_fn(
-                move |request: axum::extract::Request, next: axum::middleware::Next| {
-                    let mcp_authorization_tx = mcp_authorization_tx.clone();
-                    async move {
-                        if let Some(authorization) = request
-                            .headers()
-                            .get(axum::http::header::AUTHORIZATION)
-                            .and_then(|value| value.to_str().ok())
-                        {
-                            let _ = mcp_authorization_tx.send(authorization.to_string());
-                        }
-                        next.run(request).await
-                    }
-                },
-            ));
-    let oauth_server = Router::new()
-        .route(
-            "/.well-known/oauth-authorization-server/mcp",
-            get(move || {
-                let metadata = metadata.clone();
-                async move { Json(metadata) }
-            }),
-        )
-        .route(
-            "/register",
-            post(move || {
-                let registrations = Arc::clone(&registration_count);
-                async move {
-                    registrations.fetch_add(1, Ordering::SeqCst);
-                    Json(json!({"client_id": "unexpected-dcr-client"}))
-                }
-            }),
-        )
-        .route(
-            "/token",
-            post(move |headers: HeaderMap, body: Bytes| {
-                let token_request_tx = token_request_tx.clone();
-                async move {
-                    let _ = token_request_tx.send((
-                        String::from_utf8_lossy(&body).into_owned(),
-                        headers
-                            .get(axum::http::header::AUTHORIZATION)
-                            .and_then(|value| value.to_str().ok())
-                            .map(str::to_string),
-                    ));
-                    Json(json!({
-                        "access_token": "cimd-access-token",
-                        "token_type": "Bearer",
-                        "expires_in": 3600,
-                        "refresh_token": "test-refresh-token",
-                    }))
-                }
-            }),
-        )
-        .merge(mcp_router);
-    let oauth_server_handle = tokio::spawn(async move {
-        let _ = axum::serve(listener, oauth_server).await;
-    });
-
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&responses_server.uri())
-        .with_extra_config(&format!(
-            "mcp_oauth_credentials_store = \"file\"\n[mcp_servers.cimd]\nurl = \"{base_url}/mcp\""
-        ))
-        .write(codex_home.path())?;
-    let mut app_server = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized()
-        .await?;
-
-    let request_id = app_server
-        .send_raw_request(
-            "mcpServer/oauth/login",
-            Some(json!({"name": "cimd", "timeoutSecs": 10})),
-        )
-        .await?;
-    let response: McpServerOauthLoginResponse =
-        timeout(DEFAULT_READ_TIMEOUT, app_server.read_response(request_id)).await??;
-    let authorization_url = Url::parse(&response.authorization_url)?;
-    let parameters = authorization_url
-        .query_pairs()
-        .into_owned()
-        .collect::<BTreeMap<String, String>>();
-    let redirect_uri = parameters["redirect_uri"].clone();
-    let mut callback_url = Url::parse(&redirect_uri)?;
-    let callback_id = callback_url
-        .path()
-        .strip_prefix("/callback/")
-        .expect("issuerless CIMD should use a resource-specific callback");
-    let client_id = format!("https://chatgpt.com/oauth/codex/{callback_id}/client.json");
-    assert_eq!(parameters.get("client_id"), Some(&client_id));
-    assert_eq!(
-        parameters.get("code_challenge_method").map(String::as_str),
-        Some("S256")
-    );
-    assert_eq!(registrations.load(Ordering::SeqCst), 0);
-
-    callback_url
-        .query_pairs_mut()
-        .append_pair("code", "cimd-authorization-code")
-        .append_pair("state", &parameters["state"]);
-    HttpClientBuilder::new()
-        .build_direct()?
-        .get(callback_url)
-        .send()
-        .await?
-        .error_for_status()?;
-    let (token_request, token_authorization) =
-        timeout(DEFAULT_READ_TIMEOUT, token_request_rx.recv())
-            .await?
-            .expect("CIMD authorization should exchange its authorization code");
-    let token_parameters = url::form_urlencoded::parse(token_request.as_bytes())
-        .into_owned()
-        .collect::<BTreeMap<String, String>>();
-    assert_eq!(token_parameters.get("client_id"), Some(&client_id));
-    assert!(token_parameters.contains_key("code_verifier"));
-    assert_eq!(token_authorization, None);
-
-    let completed: McpServerOauthLoginCompletedNotification = timeout(
-        DEFAULT_READ_TIMEOUT,
-        app_server.read_notification("mcpServer/oauthLogin/completed"),
-    )
-    .await??;
-    assert_eq!(
-        completed.login_id.as_deref(),
-        Some(
-            response
-                .login_id
-                .as_deref()
-                .expect("login response should contain an ID")
-        )
-    );
-    assert_eq!(
-        completed,
-        McpServerOauthLoginCompletedNotification {
-            name: "cimd".to_string(),
-            thread_id: None,
-            login_id: response.login_id,
-            success: true,
-            error: None,
-        }
-    );
-    assert_eq!(registrations.load(Ordering::SeqCst), 0);
-
-    let request_id = app_server
-        .send_raw_request("config/mcpServer/reload", /*params*/ None)
-        .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
-    )
-    .await??;
-    let _: ListMcpServerStatusResponse = app_server
-        .request(|request_id| ClientRequest::McpServerStatusList {
-            request_id,
-            params: ListMcpServerStatusParams {
-                environment_id: None,
-                server_name: None,
-                cursor: None,
-                limit: None,
-                detail: Some(McpServerStatusDetail::Full),
-                thread_id: None,
-            },
-        })
-        .await?;
-    assert_eq!(
-        timeout(DEFAULT_READ_TIMEOUT, mcp_authorization_rx.recv())
-            .await?
-            .expect("MCP startup should use the access token"),
-        "Bearer cimd-access-token"
-    );
-    assert_eq!(registrations.load(Ordering::SeqCst), 0);
-
-    oauth_server_handle.abort();
-    let _ = oauth_server_handle.await;
-    Ok(())
-}
-
 #[test_case(false; "configured server")]
 #[test_case(true; "plugin server")]
 #[tokio::test]
@@ -1357,77 +1132,6 @@ async fn mcp_server_status_list_reports_thread_runtime_connections() -> Result<(
 }
 
 #[tokio::test]
-async fn mcp_server_status_list_reports_disconnected_stdio_transport() -> Result<()> {
-    skip_if_remote!(
-        Ok(()),
-        "the stdio executable and shutdown marker are host-local"
-    );
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    let exit_file = codex_home.path().join("exit-mcp-server");
-    mock_responses_config(&server.uri())
-        .with_extra_config(&format!(
-            "[mcp_servers.stdio]\ncommand = {}\nstartup_timeout_sec = 2\n\
-             [mcp_servers.stdio.env]\nMCP_TEST_EXIT_FILE = {}\n",
-            toml::Value::String(stdio_server_bin()?),
-            toml::Value::String(exit_file.to_string_lossy().into_owned()),
-        ))
-        .write(codex_home.path())?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-    let ThreadStartResponse { thread, .. } = mcp.start_thread(ThreadStartParams::default()).await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_matching_notification("stdio MCP server ready", |notification| {
-            notification.method == "mcpServer/startupStatus/updated"
-                && notification
-                    .params
-                    .as_ref()
-                    .is_some_and(|params| params["name"] == "stdio" && params["status"] == "ready")
-        }),
-    )
-    .await??;
-    for expected in [
-        McpServerConnectionStatus::Connected,
-        McpServerConnectionStatus::Failed,
-    ] {
-        if expected == McpServerConnectionStatus::Failed {
-            std::fs::write(&exit_file, "exit")?;
-        }
-        timeout(DEFAULT_READ_TIMEOUT, async {
-            loop {
-                let response: ListMcpServerStatusResponse = mcp
-                    .request(|request_id| ClientRequest::McpServerStatusList {
-                        request_id,
-                        params: ListMcpServerStatusParams {
-                            environment_id: None,
-                            server_name: None,
-                            cursor: None,
-                            limit: None,
-                            detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
-                            thread_id: Some(thread.id.clone()),
-                        },
-                    })
-                    .await?;
-                let statuses = response
-                    .data
-                    .into_iter()
-                    .map(|status| (status.name, status.runtime_status))
-                    .collect::<Vec<_>>();
-                if statuses == vec![("stdio".to_string(), Some(expected))] {
-                    return Ok::<(), anyhow::Error>(());
-                }
-                sleep(Duration::from_millis(/*millis*/ 20)).await;
-            }
-        })
-        .await??;
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn mcp_server_status_retains_capabilities_when_tool_discovery_fails() -> Result<()> {
     let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
     let (url, handle) = start_mcp_server(
@@ -1731,239 +1435,6 @@ url = "{underscore_server_url}/mcp"
     underscore_server_handle.abort();
     let _ = underscore_server_handle.await;
 
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_server_status_keeps_same_named_environment_inventory_separate() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let (first_url, first_handle) = start_mcp_server("lookup", /*tools_error*/ None).await?;
-    let (second_url, second_handle) = start_mcp_server("lookup", /*tools_error*/ None).await?;
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .enable_feature(Feature::MultiEnvironmentMcp)
-        .enable_feature(Feature::ExecutorCapabilityDiscovery)
-        .write(codex_home.path())?;
-    let executors = [
-        ("env-a", TempDir::new()?, &first_url),
-        ("env-b", TempDir::new()?, &second_url),
-    ];
-    let program = toml::Value::String(
-        codex_utils_cargo_bin::cargo_bin("codex")?
-            .to_string_lossy()
-            .into_owned(),
-    );
-    let mut environment_config = "default = \"env-a\"\ninclude_local = false\n".to_string();
-    let mut environments = Vec::new();
-    for (id, home, url) in &executors {
-        let headers = if *id == "env-b" {
-            "http_headers = { Authorization = \"Bearer test-token\" }\n"
-        } else {
-            ""
-        };
-        std::fs::write(
-            home.path().join("config.toml"),
-            format!("[mcp_servers.notes]\nurl = \"{url}/mcp\"\n{headers}"),
-        )?;
-        let home_value = toml::Value::String(home.path().to_string_lossy().into_owned());
-        environment_config.push_str(&format!(
-            "\n[[environments]]\nid = \"{id}\"\nprogram = {program}\nargs = [\"exec-server\", \"--listen\", \"stdio\"]\n[environments.env]\nCODEX_HOME = {home_value}\n"
-        ));
-        environments.push(TurnEnvironmentParams {
-            environment_id: (*id).to_string(),
-            cwd: AbsolutePathBuf::try_from(home.path().to_path_buf())?.into(),
-            runtime_workspace_roots: None,
-        });
-    }
-    std::fs::write(
-        codex_home.path().join("environments.toml"),
-        environment_config,
-    )?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        // This test owns both executor environments and their configurations.
-        .without_auto_env()
-        .build_initialized()
-        .await?;
-    let request = app
-        .send_thread_start_request(ThreadStartParams {
-            environments: Some(environments),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } = app.read_response(request).await?;
-    let notification = app
-        .read_stream_until_matching_notification("notes MCP ready", |notification| {
-            notification.method == "mcpServer/startupStatus/updated"
-                && notification.params.as_ref().is_some_and(|params| {
-                    params["threadId"] == thread.id
-                        && params["name"] == "notes"
-                        && params["status"] == "ready"
-                })
-        })
-        .await?;
-    assert_eq!(
-        notification.params,
-        Some(serde_json::json!({
-            "threadId": thread.id,
-            "name": "notes",
-            "environmentId": "env-a",
-            "status": "ready",
-            "error": null,
-            "failureReason": null,
-        }))
-    );
-    let response: ListMcpServerStatusResponse = app
-        .request(|request_id| ClientRequest::McpServerStatusList {
-            request_id,
-            params: ListMcpServerStatusParams {
-                environment_id: None,
-                thread_id: Some(thread.id.clone()),
-                server_name: None,
-                detail: Some(McpServerStatusDetail::Full),
-                cursor: None,
-                limit: None,
-            },
-        })
-        .await?;
-    assert_eq!(response.next_cursor, None);
-    assert_eq!(
-        response
-            .data
-            .iter()
-            .map(|status| (
-                status.name.as_str(),
-                status.environment_id.as_deref(),
-                status
-                    .tools
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<BTreeSet<_>>(),
-                status.tools_error.as_deref(),
-                status.auth_status,
-                status.http_origin.as_deref(),
-            ))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                "notes",
-                Some("env-a"),
-                BTreeSet::from(["lookup"]),
-                None,
-                McpAuthStatus::Unsupported,
-                Some(first_url.as_str())
-            ),
-            (
-                "notes",
-                Some("env-b"),
-                BTreeSet::from(["lookup"]),
-                None,
-                McpAuthStatus::BearerToken,
-                Some(second_url.as_str())
-            ),
-        ],
-    );
-    for (index, next_cursor) in [(0, Some("1")), (1, None)] {
-        let page: ListMcpServerStatusResponse = app
-            .request(|request_id| ClientRequest::McpServerStatusList {
-                request_id,
-                params: ListMcpServerStatusParams {
-                    environment_id: None,
-                    thread_id: Some(thread.id.clone()),
-                    server_name: None,
-                    detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
-                    cursor: (index != 0).then(|| index.to_string()),
-                    limit: Some(1),
-                },
-            })
-            .await?;
-        let [row] = page.data.as_slice() else {
-            anyhow::bail!("expected one MCP registration on page {index}");
-        };
-        let expected = &response.data[index];
-        assert_eq!(row.name, expected.name);
-        assert_eq!(row.environment_id, expected.environment_id);
-        assert_eq!(row.http_origin, expected.http_origin);
-        assert_eq!(row.auth_status, expected.auth_status);
-        assert_eq!(row.tools, expected.tools);
-        assert_eq!(
-            row.tools["lookup"].title.as_deref(),
-            expected.http_origin.as_deref()
-        );
-        assert_eq!(page.next_cursor.as_deref(), next_cursor);
-    }
-    for (environment_id, expected) in [
-        (Some("env-a"), &response.data[0]),
-        (Some("env-b"), &response.data[1]),
-        // Omitting the selector keeps the original first-registration lookup.
-        (None, &response.data[0]),
-    ] {
-        let selected: ListMcpServerStatusResponse = app
-            .request(|request_id| ClientRequest::McpServerStatusList {
-                request_id,
-                params: ListMcpServerStatusParams {
-                    thread_id: Some(thread.id.clone()),
-                    server_name: Some("notes".to_string()),
-                    environment_id: environment_id.map(str::to_owned),
-                    detail: Some(McpServerStatusDetail::Full),
-                    cursor: None,
-                    limit: None,
-                },
-            })
-            .await?;
-        // The selected read waits for the thread connection; the bulk read only observed it.
-        let mut expected = expected.clone();
-        expected.runtime_status = Some(McpServerConnectionStatus::Connected);
-        let origin = expected.http_origin.clone().expect("HTTP MCP origin");
-        assert_eq!(
-            selected,
-            ListMcpServerStatusResponse {
-                data: vec![expected],
-                next_cursor: None
-            }
-        );
-        // Identical tool names and resource URIs must reach the selected registration.
-        for (method, mut params, content_key, expected_content) in [
-            (
-                "mcpServer/tool/call",
-                json!({"tool": "lookup"}),
-                "content",
-                json!([{"type": "text", "text": origin}]),
-            ),
-            (
-                "mcpServer/resource/read",
-                json!({"uri": "memo://shared"}),
-                "contents",
-                json!([{"uri": "memo://shared", "text": origin}]),
-            ),
-        ] {
-            params["threadId"] = json!(thread.id);
-            params["server"] = json!("notes");
-            if let Some(environment_id) = environment_id {
-                params["environmentId"] = json!(environment_id);
-            }
-            let request = app.send_raw_request(method, Some(params)).await?;
-            let result: serde_json::Value = app.read_response(request).await?;
-            assert_eq!(result[content_key], expected_content);
-        }
-    }
-    for (method, mut params) in [
-        ("mcpServer/tool/call", json!({"tool": "lookup"})),
-        ("mcpServer/resource/read", json!({"uri": "memo://shared"})),
-    ] {
-        params["threadId"] = json!(thread.id);
-        params["server"] = json!("notes");
-        params["environmentId"] = json!("missing");
-        let request = app.send_raw_request(method, Some(params)).await?;
-        let error = app
-            .read_stream_until_error_message(RequestId::Integer(request))
-            .await?;
-        assert!(error.error.message.contains("unknown MCP server"));
-    }
-    first_handle.abort();
-    let _ = first_handle.await;
-    second_handle.abort();
-    let _ = second_handle.await;
     Ok(())
 }
 

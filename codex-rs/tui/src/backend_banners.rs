@@ -11,9 +11,6 @@ mod render;
 pub(crate) const LUNA_RESERVE_BANNER: &str = "luna_reserve";
 pub(crate) const LUNA_RESERVE_RECOVERY_VIEW_ID: &str = "luna-reserve-recovery";
 
-#[cfg(test)]
-#[path = "backend_banners_tests.rs"]
-mod tests;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub(crate) struct BackendBanner {

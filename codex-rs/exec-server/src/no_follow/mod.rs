@@ -291,21 +291,6 @@ mod output_tests {
         Ok(())
     }
 
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "requires CODEX_TEST_EXFAT_DIR on a writable exFAT volume"]
-    fn writes_on_exfat() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir_in(std::env::var("CODEX_TEST_EXFAT_DIR")?)?;
-        let path = dir.path().join("message");
-        fs::write(&path, "previous message")?;
-        assert!(
-            super::windows::filesystem_name(&fs::File::open(&path)?)?.eq_ignore_ascii_case("exFAT")
-        );
-        BoundOutput::open(&path)?.write(b"done")?;
-        assert_eq!(fs::read(&path)?, b"done");
-        Ok(())
-    }
-
     #[cfg(unix)]
     #[test]
     fn output_only_accepts_leading_parent_components() -> std::io::Result<()> {

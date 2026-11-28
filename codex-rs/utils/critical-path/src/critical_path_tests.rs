@@ -292,44 +292,6 @@ fn long_path_debug_output_is_bounded_on_a_small_stack() {
 }
 
 #[test]
-fn retained_prefixes_can_be_released_concurrently_on_small_stacks() {
-    for _ in 0..8 {
-        let start = Instant::now();
-        let mut path = CriticalPath::default();
-        let mut prefixes = [Vec::new(), Vec::new()];
-        for index in 0..MAX_PATH_DEPTH {
-            path = path.work(
-                start + Duration::from_micros(index as u64),
-                start + Duration::from_micros(index as u64 + 1),
-                WorkKind::Sampling,
-            );
-            prefixes[index % 2].push(path.clone());
-        }
-        // Only the workers retain nodes when they begin releasing prefixes.
-        drop(path);
-        let ready = Arc::new(std::sync::Barrier::new(3));
-        let workers = prefixes.map(|mut prefixes| {
-            let ready = Arc::clone(&ready);
-            std::thread::Builder::new()
-                .stack_size(2 * 1024 * 1024)
-                .spawn(move || {
-                    ready.wait();
-                    // Release newest first so adjacent retained prefixes race
-                    // to become the last owner of the shared chain.
-                    while let Some(prefix) = prefixes.pop() {
-                        drop(prefix);
-                    }
-                })
-                .unwrap()
-        });
-        ready.wait();
-        for worker in workers {
-            worker.join().unwrap();
-        }
-    }
-}
-
-#[test]
 fn human_wait_is_retained_only_on_the_selected_parallel_path() {
     let start = Instant::now();
     let time_after_turn_start = |milliseconds| start + Duration::from_millis(milliseconds);

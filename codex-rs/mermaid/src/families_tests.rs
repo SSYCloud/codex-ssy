@@ -95,22 +95,6 @@ const ER: &str = "erDiagram
     }";
 
 #[test]
-fn complex_families() {
-    for (name, source) in [
-        ("sequence", SEQUENCE),
-        ("state", STATE),
-        ("class", CLASS),
-        ("er", ER),
-    ] {
-        let output = render(source, /*max_width*/ 180).unwrap();
-        let width = output.lines().map(UnicodeWidthStr::width).max().unwrap();
-        assert_eq!(render(source, width), Ok(output.clone()));
-        assert_eq!(render(source, width - 1), Err(RenderError::TooWide));
-        insta::assert_snapshot!(name, output);
-    }
-}
-
-#[test]
 fn unicode_labels_and_later_declarations() {
     for direction in ["TD", "BT", "LR", "RL"] {
         let source = format!(

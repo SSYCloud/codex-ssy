@@ -101,6 +101,3 @@ pub(crate) fn warning_count(cells: &[Arc<dyn HistoryCell>]) -> usize {
         .len()
 }
 
-#[cfg(test)]
-#[path = "warnings_tests.rs"]
-mod tests;

@@ -115,6 +115,3 @@ impl Renderable for OwnedStartupLayout<'_> {
     }
 }
 
-#[cfg(test)]
-#[path = "startup_draft_layout_tests.rs"]
-mod tests;

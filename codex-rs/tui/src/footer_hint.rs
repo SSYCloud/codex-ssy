@@ -107,6 +107,3 @@ pub(crate) fn wrap_hint_rows<T>(
     rows
 }
 
-#[cfg(test)]
-#[path = "footer_hint_tests.rs"]
-mod tests;

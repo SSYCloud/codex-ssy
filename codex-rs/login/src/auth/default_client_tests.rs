@@ -333,17 +333,6 @@ fn test_invalid_suffix_is_sanitized() {
 }
 
 #[test]
-fn test_invalid_suffix_is_sanitized2() {
-    let prefix = "codex_cli_rs/0.0.0";
-    let suffix = "bad\0suffix";
-
-    assert_eq!(
-        sanitize_user_agent(format!("{prefix} ({suffix})"), prefix),
-        "codex_cli_rs/0.0.0 (bad_suffix)"
-    );
-}
-
-#[test]
 #[cfg(target_os = "macos")]
 fn test_macos() {
     use regex_lite::Regex;

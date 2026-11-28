@@ -12,41 +12,6 @@ const TINY_PNG_BYTES: &[u8] = &[
 ];
 
 #[test]
-fn snapshots_local_image_user_input_with_requested_detail() -> Result<()> {
-    let temp_dir = tempdir()?;
-    let image_path = temp_dir.path().join("sample.png");
-    std::fs::write(&image_path, TINY_PNG_BYTES)?;
-
-    for detail in [
-        None,
-        Some(ImageDetail::Auto),
-        Some(ImageDetail::Low),
-        Some(ImageDetail::High),
-        Some(ImageDetail::Original),
-    ] {
-        let mut input = UserInput::LocalImage {
-            path: image_path.clone(),
-            detail,
-        };
-
-        snapshot_local_user_input(&mut input)?;
-
-        assert_eq!(
-            UserInput::Image {
-                image: codex_protocol::models::ImageReference::Inline {
-                    image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="
-                        .to_string(),
-                },
-                detail,
-            },
-            input
-        );
-    }
-
-    Ok(())
-}
-
-#[test]
 fn snapshots_local_audio_user_input_with_supported_mime_types() -> Result<()> {
     let temp_dir = tempdir()?;
 

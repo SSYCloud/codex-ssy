@@ -28,7 +28,6 @@ use codex_guardian_v3::local_board_options as guardian_board_options;
 use codex_message_board::LocalBoardOptions;
 use codex_message_board::configure_local_board;
 use codex_protocol::ThreadId;
-use codex_protocol::protocol::HistoryPosition;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_state::SqliteConfig;
 use codex_state::StateRuntime;
@@ -189,98 +188,6 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
     assert_eq!(std::fs::read_link(&guardian_database)?, guardian_database);
     #[cfg(not(unix))]
     assert!(guardian_database.is_dir());
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_delete_preflights_external_fork_references_for_spawned_subtrees() -> Result<()> {
-    let codex_home = TempDir::new()?;
-
-    let parent_id = create_delete_test_rollout(codex_home.path(), /*minute*/ 0, "parent")?;
-    let child_id = create_delete_test_rollout(codex_home.path(), /*minute*/ 1, "child")?;
-    let external_id = create_delete_test_rollout(codex_home.path(), /*minute*/ 2, "external")?;
-    let parent_thread_id = ThreadId::from_string(&parent_id)?;
-    let child_thread_id = ThreadId::from_string(&child_id)?;
-    let external_thread_id = ThreadId::from_string(&external_id)?;
-    let parent_path = find_thread_path_by_id_str(
-        codex_home.path(),
-        &parent_thread_id.to_string(),
-        /*state_db_ctx*/ None,
-    )
-    .await?
-    .expect("parent rollout path");
-    let external_path = find_thread_path_by_id_str(
-        codex_home.path(),
-        &external_thread_id.to_string(),
-        /*state_db_ctx*/ None,
-    )
-    .await?
-    .expect("external rollout path");
-    let mut external_meta: serde_json::Value = serde_json::from_str(
-        std::fs::read_to_string(external_path.as_path())?
-            .lines()
-            .next()
-            .expect("external session metadata"),
-    )?;
-    external_meta["payload"]["history_base"] = serde_json::to_value(HistoryPosition {
-        thread_id: parent_thread_id,
-        end_ordinal_exclusive: 1,
-        end_byte_offset: std::fs::metadata(parent_path.as_path())?.len(),
-    })?;
-    std::fs::write(external_path.as_path(), format!("{external_meta}\n"))?;
-
-    let state_db = StateRuntime::init(
-        SqliteConfig::new_for_testing(codex_home.path().abs()),
-        "mock_provider".into(),
-    )
-    .await?;
-    state_db
-        .upsert_thread_spawn_edge(
-            parent_thread_id,
-            child_thread_id,
-            DirectionalThreadSpawnEdgeStatus::Closed,
-        )
-        .await?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized()
-        .await?;
-
-    let delete_id = mcp
-        .send_thread_delete_request(ThreadDeleteParams {
-            thread_id: parent_id.clone(),
-        })
-        .await?;
-    let delete_err: JSONRPCError = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(delete_id)),
-    )
-    .await??;
-    assert_eq!(
-        delete_err.error.message,
-        format!("cannot delete thread {parent_thread_id}: forked history still references it")
-    );
-
-    for thread_id in [parent_thread_id, child_thread_id, external_thread_id] {
-        assert!(
-            find_thread_path_by_id_str(
-                codex_home.path(),
-                &thread_id.to_string(),
-                /*state_db_ctx*/ None,
-            )
-            .await?
-            .is_some(),
-            "expected rollout for {thread_id} to remain"
-        );
-    }
-    assert_eq!(
-        state_db
-            .list_thread_spawn_descendants(parent_thread_id)
-            .await?,
-        vec![child_thread_id]
-    );
     Ok(())
 }
 

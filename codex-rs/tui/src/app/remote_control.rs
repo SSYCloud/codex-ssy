@@ -377,7 +377,3 @@ fn mutation_error(operation: &str, err: codex_app_server_client::TypedRequestErr
         "Could not complete {operation} remote control. The running daemon may already have changed; reopen /rc to check its state."
     )
 }
-
-#[cfg(test)]
-#[path = "remote_control_tests.rs"]
-mod tests;

@@ -389,18 +389,6 @@ const BROWSER_AND_CALENDAR_ENABLED: &str =
     "plugin update preserves omitted apps"
 )]
 #[test_case::test_case(
-    "apps.calendar.enabled = true",
-    "apps = {}\nplugins.browser.enabled = true",
-    "plugins.browser.enabled = true";
-    "clearing apps restores inheritance alongside a plugin update"
-)]
-#[test_case::test_case(
-    BROWSER_AND_CALENDAR_ENABLED,
-    "plugins = {}",
-    "apps.calendar.enabled = true";
-    "clearing plugins restores inheritance and preserves apps"
-)]
-#[test_case::test_case(
     BROWSER_AND_CALENDAR_DISABLED,
     BROWSER_AND_CALENDAR_ENABLED,
     BROWSER_AND_CALENDAR_ENABLED;

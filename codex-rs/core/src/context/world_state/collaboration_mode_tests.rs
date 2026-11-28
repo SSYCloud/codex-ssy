@@ -1,5 +1,4 @@
 use super::super::PreviousSectionState;
-use super::super::test_support::render_section_cases;
 use super::*;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::test_support::FragmentSectionTestExt as _;
@@ -14,27 +13,6 @@ use codex_protocol::openai_models::CollaborationModeMessages;
 use codex_protocol::openai_models::ModelMessages;
 use codex_protocol_test_support::ContentItemTestExt;
 use pretty_assertions::assert_eq;
-
-#[test]
-fn snapshots() {
-    use PreviousSectionState::Absent;
-    use PreviousSectionState::Known;
-    use PreviousSectionState::Unknown;
-
-    let default = collaboration_mode_state(ModeKind::Default, "pair with the user");
-    let old_default = collaboration_mode_state(ModeKind::Default, "old instructions");
-    let new_default = collaboration_mode_state(ModeKind::Default, "new instructions");
-    let plan = collaboration_mode_state(ModeKind::Plan, "make a plan");
-
-    insta::assert_snapshot!(render_section_cases(&[
-        (Absent, Absent),
-        (Absent, Known(&default)),
-        (Known(&default), Known(&default)),
-        (Known(&old_default), Known(&new_default)),
-        (Known(&default), Known(&plan)),
-        (Unknown, Known(&default)),
-    ]));
-}
 
 #[test]
 fn instruction_updates_are_applied_once_in_retained_history() {

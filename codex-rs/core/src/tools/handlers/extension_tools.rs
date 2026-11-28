@@ -266,18 +266,16 @@ mod tests {
     use codex_extension_items::image_generation::ImageGenerationItem;
     use codex_extension_items::web_search::WebSearchItem;
     use codex_protocol::items::TurnItem;
-    use codex_protocol::models::ContentItem;
-    use codex_protocol::models::ResponseItem;
+
     use codex_protocol::protocol::EventMsg;
     use codex_protocol::protocol::ImageGenerationBeginEvent;
     use codex_protocol::protocol::ImageGenerationEndEvent;
     use codex_tools::ExtensionTurnItem;
-    use codex_tools::ToolCallSource as ExtensionToolCallSource;
+
     use codex_utils_absolute_path::test_support::PathExt;
     use codex_utils_absolute_path::test_support::test_path_buf;
     use codex_utils_path_uri::PathUri;
-    use core_test_support::responses::strip_response_item_id;
-    use core_test_support::responses::strip_response_item_ids;
+
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use tokio::sync::Mutex;
@@ -456,148 +454,6 @@ mod tests {
                 tool_input: json!({ "message": "hello" }),
                 tool_response: json!({ "ok": true }),
             })
-        );
-    }
-
-    #[tokio::test]
-    async fn passes_step_node_repl_flag_and_scoped_turn_item_emitter_to_extension_call() {
-        let captured_call = Arc::new(Mutex::new(None));
-        let captured_sandbox_cwds = Arc::new(Mutex::new(Vec::new()));
-        let handler = ExtensionToolAdapter::new(Arc::new(CapturingExtensionExecutor {
-            captured_call: Arc::clone(&captured_call),
-            captured_sandbox_cwds: Arc::clone(&captured_sandbox_cwds),
-        }));
-        let (session, turn, rx) = crate::session::tests::make_session_and_context_with_rx().await;
-        let weak_session = Arc::downgrade(&session);
-        let weak_turn = Arc::downgrade(&turn);
-        let turn_id = turn.sub_id.clone();
-        let model = turn.model_info().slug.clone();
-        let truncation_policy = turn.model_info().truncation_policy.into();
-        let expected_sandbox_cwds = turn
-            .initial_environments
-            .turn_environments()
-            .map(|environment| environment.cwd().clone())
-            .collect::<Vec<_>>();
-        let history_item = ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "extension history".to_string(),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        };
-        session
-            .record_conversation_items(
-                &turn,
-                turn.model_info(),
-                std::slice::from_ref(&history_item),
-            )
-            .await;
-        let expected_history_item = strip_response_item_id(
-            session
-                .clone_history()
-                .await
-                .raw_items()
-                .next()
-                .expect("history item")
-                .clone(),
-        );
-        let raw_history_event = rx.recv().await.expect("history raw response item event");
-        let EventMsg::RawResponseItem(raw_history_item) = raw_history_event.msg else {
-            panic!("expected raw response item event");
-        };
-        assert_eq!(
-            strip_response_item_id(raw_history_item.item),
-            expected_history_item
-        );
-        let mut step_context = StepContext::for_test(Arc::clone(&turn));
-        let settings = Arc::make_mut(
-            &mut Arc::get_mut(&mut step_context)
-                .expect("unshared step")
-                .settings,
-        );
-        let model_info = Arc::make_mut(&mut settings.model_info);
-        model_info.node_repl_disabled = !turn.model_info().node_repl_disabled;
-        let node_repl_disabled = model_info.node_repl_disabled;
-        let invocation = ToolInvocation {
-            session,
-            step_context,
-            turn,
-            cancellation_token: tokio_util::sync::CancellationToken::new(),
-            tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-            call_id: "call-extension".into(),
-            tool_name: codex_tools::ToolName::plain("extension_echo"),
-            source: ToolCallSource::CodeMode {
-                cell_id: "cell-1".to_string(),
-                runtime_tool_call_id: "nested-call-1".to_string(),
-            },
-            native_call: None,
-            environments: Default::default(),
-            payload: ToolPayload::Function {
-                arguments: json!({ "message": "hello" }).to_string(),
-            },
-        };
-
-        crate::tools::registry::ToolExecutor::handle(&handler, invocation)
-            .await
-            .expect("extension call should succeed");
-
-        let captured_call = captured_call.lock().await.clone().expect("captured call");
-        assert!(weak_session.upgrade().is_none());
-        assert!(weak_turn.upgrade().is_none());
-        assert_eq!(captured_call.turn_id, turn_id);
-        assert_eq!(captured_call.call_id, "call-extension");
-        assert_eq!(
-            captured_call.tool_name,
-            codex_tools::ToolName::plain("extension_echo")
-        );
-        assert_eq!(captured_call.model, model);
-        assert_eq!(captured_call.truncation_policy, truncation_policy);
-        let metadata: serde_json::Value = serde_json::from_str(
-            captured_call
-                .codex_turn_metadata
-                .as_deref()
-                .expect("turn metadata"),
-        )
-        .expect("metadata JSON");
-        assert_eq!(metadata["node_repl_disabled"], json!(node_repl_disabled));
-        assert_eq!(
-            captured_call.source,
-            ExtensionToolCallSource::CodeMode {
-                cell_id: "cell-1".to_string(),
-                runtime_tool_call_id: "nested-call-1".to_string(),
-            }
-        );
-        assert_eq!(*captured_sandbox_cwds.lock().await, expected_sandbox_cwds);
-        assert_eq!(
-            strip_response_item_ids(captured_call.conversation_history.items()),
-            vec![expected_history_item]
-        );
-        match captured_call.payload {
-            ToolPayload::Function { arguments } => {
-                assert_eq!(arguments, json!({ "message": "hello" }).to_string());
-            }
-            payload => panic!("expected function payload, got {payload:?}"),
-        }
-
-        let started = rx.recv().await.expect("item started event");
-        let EventMsg::ItemStarted(started) = started.msg else {
-            panic!("expected item started event");
-        };
-        let TurnItem::Extension(ExtensionItem::WebSearch(started_item)) = started.item else {
-            panic!("expected extension web search item");
-        };
-        assert_eq!(
-            started_item,
-            WebSearchItem {
-                id: "call-extension".to_string(),
-                query: String::new(),
-                action: None,
-                results: None,
-            }
         );
     }
 

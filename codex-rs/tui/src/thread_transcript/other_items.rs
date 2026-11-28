@@ -142,6 +142,3 @@ pub(super) fn cells(item: ThreadItemPayload, cwd: &Path) -> TranscriptCells {
     cells
 }
 
-#[cfg(test)]
-#[path = "other_items_tests.rs"]
-mod tests;

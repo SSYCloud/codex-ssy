@@ -402,7 +402,10 @@ fn extract_patch_text_accepts_custom_payload() {
     let payload = ToolPayload::Custom {
         input: SAMPLE_PATCH.to_string(),
     };
-    assert_eq!(extract_patch_text(&payload).ok().as_deref(), Some(SAMPLE_PATCH));
+    assert_eq!(
+        extract_patch_text(&payload).ok().as_deref(),
+        Some(SAMPLE_PATCH)
+    );
 }
 
 #[test]
@@ -430,7 +433,10 @@ fn extract_patch_text_accepts_raw_non_json_function_arguments() {
     let payload = ToolPayload::Function {
         arguments: SAMPLE_PATCH.to_string(),
     };
-    assert_eq!(extract_patch_text(&payload).ok().as_deref(), Some(SAMPLE_PATCH));
+    assert_eq!(
+        extract_patch_text(&payload).ok().as_deref(),
+        Some(SAMPLE_PATCH)
+    );
 }
 
 #[test]

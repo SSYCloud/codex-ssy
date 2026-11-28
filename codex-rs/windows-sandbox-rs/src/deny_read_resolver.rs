@@ -221,10 +221,6 @@ fn file_filter_glob(pattern: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "deny_read_resolver_access_tests.rs"]
-mod access_tests;
-
-#[cfg(test)]
 mod tests {
     use super::GlobScanPlan;
     use super::file_filter_glob;

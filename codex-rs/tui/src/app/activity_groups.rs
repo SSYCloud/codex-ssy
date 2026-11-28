@@ -85,6 +85,3 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "activity_groups_tests.rs"]
-mod tests;

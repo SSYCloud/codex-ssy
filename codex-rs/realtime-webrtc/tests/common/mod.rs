@@ -37,18 +37,6 @@ pub fn wait_for(mut ready: impl FnMut() -> bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
-pub fn wait_for_helper_reaped(root: &std::path::Path) -> Result<()> {
-    let pid: libc::pid_t = fs::read_to_string(root.join("helper-pid"))?.parse()?;
-    wait_for(|| {
-        // SAFETY: Signal zero checks process existence without delivering a signal.
-        let result = unsafe {
-            libc::kill(pid, /*sig*/ 0)
-        };
-        result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-    })
-}
-
 struct Package(PathBuf);
 impl Drop for Package {
     fn drop(&mut self) {

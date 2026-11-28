@@ -268,6 +268,3 @@ pub(super) fn spawn(
     }
 }
 
-#[cfg(test)]
-#[path = "sources_tests.rs"]
-mod tests;

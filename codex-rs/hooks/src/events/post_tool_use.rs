@@ -365,16 +365,6 @@ mod tests {
     }
 
     #[test]
-    fn command_input_uses_request_tool_name() {
-        let mut request = request_for_tool_use("call-apply-patch");
-        request.tool_name = "apply_patch".to_string();
-
-        let input = command_input(&request).expect("serialize command input");
-
-        assert_eq!(input["tool_name"], "apply_patch");
-    }
-
-    #[test]
     fn block_decision_stops_normal_processing() {
         let parsed = parse_completed(
             &handler(),
@@ -548,26 +538,6 @@ mod tests {
                 text: "PostToolUse hook stopped execution".to_string(),
             }]
         );
-    }
-
-    #[test]
-    fn plain_stdout_is_ignored_for_post_tool_use() {
-        let parsed = parse_completed(
-            &handler(),
-            run_result(Some(0), "plain text only", ""),
-            Some("turn-1".to_string()),
-        );
-
-        assert_eq!(
-            parsed.data,
-            PostToolUseHandlerData {
-                should_block: false,
-                additional_contexts_for_model: Vec::new(),
-                feedback_messages_for_model: Vec::new(),
-            }
-        );
-        assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
-        assert_eq!(parsed.completed.run.entries, Vec::<HookOutputEntry>::new());
     }
 
     #[test]

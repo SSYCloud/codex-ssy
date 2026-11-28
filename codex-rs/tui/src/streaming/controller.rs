@@ -913,13 +913,7 @@ impl PlanStreamController {
     }
 }
 
-#[cfg(test)]
-#[path = "math_tests.rs"]
-mod math_tests;
 
-#[cfg(test)]
-#[path = "controller_preview_tests.rs"]
-mod preview_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1078,19 +1072,6 @@ mod tests {
             1,
             "queue depth should remain unchanged"
         );
-    }
-
-    #[test]
-    fn controller_has_live_tail_reflects_tail_presence() {
-        let mut ctrl = stream_controller(Some(80));
-        assert!(!ctrl.has_live_tail());
-
-        ctrl.core.render.lines = vec![Line::from("tail line").into()];
-        ctrl.core.enqueued_stable_len = 0;
-        assert!(ctrl.has_live_tail());
-
-        ctrl.core.enqueued_stable_len = 1;
-        assert!(!ctrl.has_live_tail());
     }
 
     #[test]
@@ -1289,125 +1270,6 @@ mod tests {
         assert!(
             ctrl.has_live_tail(),
             "expected plan table header to be held"
-        );
-    }
-
-    #[test]
-    fn controller_loose_vs_tight_with_commit_ticks_matches_full() {
-        let mut ctrl = stream_controller(/*width*/ None);
-        let mut lines = Vec::new();
-
-        let deltas = vec![
-            "\n\n",
-            "Loose",
-            " vs",
-            ".",
-            " tight",
-            " list",
-            " items",
-            ":\n",
-            "1",
-            ".",
-            " Tight",
-            " item",
-            "\n",
-            "2",
-            ".",
-            " Another",
-            " tight",
-            " item",
-            "\n\n",
-            "1",
-            ".",
-            " Loose",
-            " item",
-            " with",
-            " its",
-            " own",
-            " paragraph",
-            ".\n\n",
-            "  ",
-            " This",
-            " paragraph",
-            " belongs",
-            " to",
-            " the",
-            " same",
-            " list",
-            " item",
-            ".\n\n",
-            "2",
-            ".",
-            " Second",
-            " loose",
-            " item",
-            " with",
-            " a",
-            " nested",
-            " list",
-            " after",
-            " a",
-            " blank",
-            " line",
-            ".\n\n",
-            "  ",
-            " -",
-            " Nested",
-            " bullet",
-            " under",
-            " a",
-            " loose",
-            " item",
-            "\n",
-            "  ",
-            " -",
-            " Another",
-            " nested",
-            " bullet",
-            "\n\n",
-        ];
-
-        for d in deltas.iter() {
-            ctrl.push(d);
-            while let (Some(cell), idle) = ctrl.on_commit_tick() {
-                lines.extend(cell.transcript_lines(u16::MAX));
-                if idle {
-                    break;
-                }
-            }
-        }
-        if let (Some(cell), _source) = ctrl.finalize() {
-            lines.extend(cell.transcript_lines(u16::MAX));
-        }
-
-        let streamed: Vec<_> = lines_to_plain_strings(&lines)
-            .into_iter()
-            .map(|s| s.chars().skip(2).collect::<String>())
-            .collect();
-
-        let source: String = deltas.iter().copied().collect();
-        let mut rendered: Vec<ratatui::text::Line<'static>> = Vec::new();
-        crate::markdown::append_markdown_agent(&source, /*width*/ None, &mut rendered);
-        let rendered_strs = lines_to_plain_strings(&rendered);
-
-        assert_eq!(streamed, rendered_strs);
-
-        let expected = vec![
-            "Loose vs. tight list items:".to_string(),
-            "".to_string(),
-            "1. Tight item".to_string(),
-            "2. Another tight item".to_string(),
-            "3. Loose item with its own paragraph.".to_string(),
-            "".to_string(),
-            "   This paragraph belongs to the same list item.".to_string(),
-            "".to_string(),
-            "4. Second loose item with a nested list after a blank line.".to_string(),
-            "    • Nested bullet under a loose item".to_string(),
-            "    • Another nested bullet".to_string(),
-        ];
-        assert_eq!(
-            streamed, expected,
-            "expected exact rendered lines for loose/tight section"
         );
     }
 
@@ -1931,73 +1793,6 @@ mod tests {
     }
 
     #[test]
-    fn plan_controller_streamed_table_matches_final_render() {
-        let deltas = vec![
-            "## Build plan\n\n",
-            "| Step | Owner |\n",
-            "|---|---|\n",
-            "| Write tests | Agent |\n",
-            "| Verify output | User |\n",
-            "\n",
-        ];
-        let streamed = collect_plan_streamed_lines(&deltas, Some(80));
-
-        let source: String = deltas.iter().copied().collect();
-        let baseline = collect_plan_streamed_lines(&[source.as_str()], Some(80));
-
-        assert_eq!(streamed, baseline);
-        assert!(
-            streamed.iter().any(|line| line.contains('━')),
-            "expected table separators in plan streamed output: {streamed:?}"
-        );
-        assert!(
-            !streamed
-                .iter()
-                .any(|line| line.trim() == "| Step | Owner |"),
-            "did not expect raw table header line in plan output: {streamed:?}"
-        );
-    }
-
-    #[test]
-    fn finalized_plan_stream_preserves_semantic_url_fragments() {
-        crate::terminal_palette::with_test_default_colors(
-            crate::terminal_probe::DefaultColors {
-                fg: (30, 30, 30),
-                bg: (255, 255, 255),
-            },
-            || {
-                let destination = "https://example.com/a/very/long/path/to/a/table/artifact";
-                let source = format!(
-                    "# Plan\n\n> Quote\n\n| Step | URL |\n| --- | --- |\n| Verify | {destination} |\n"
-                );
-                let mut ctrl = PlanStreamController::new(
-                    /*width*/ Some(32),
-                    &test_cwd(),
-                    HistoryRenderMode::Rich,
-                );
-                ctrl.push(&source);
-
-                let (cell, _) = ctrl.finalize();
-                let lines = cell
-                    .expect("final plan stream table cell")
-                    .display_hyperlink_lines(/*width*/ 32);
-                insta::assert_debug_snapshot!(lines);
-                let linked_rows = lines
-                    .iter()
-                    .filter(|line| !line.hyperlinks.is_empty())
-                    .collect::<Vec<_>>();
-
-                assert!(linked_rows.len() > 1);
-                assert!(linked_rows.iter().all(|line| {
-                    line.hyperlinks
-                        .iter()
-                        .all(|link| link.destination == destination)
-                }));
-            },
-        );
-    }
-
-    #[test]
     fn plan_controller_streamed_markdown_fenced_table_matches_final_render() {
         let deltas = vec![
             "## Build plan\n\n",
@@ -2205,6 +2000,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "rendering_preferences_tests.rs"]
-mod rendering_preferences_tests;

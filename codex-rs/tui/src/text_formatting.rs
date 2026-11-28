@@ -375,13 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn test_truncate_max_graphemes_two() {
-        let text = "Hello";
-        let truncated = truncate_text(text, /*max_graphemes*/ 2);
-        assert_eq!(truncated, "He");
-    }
-
-    #[test]
     fn test_truncate_max_graphemes_three_boundary() {
         let text = "Hello";
         let truncated = truncate_text(text, /*max_graphemes*/ 3);

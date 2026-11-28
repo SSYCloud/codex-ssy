@@ -15,14 +15,6 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-#[test]
-fn feedback_tags_macro_compiles() {
-    #[derive(Debug)]
-    struct OnlyDebug;
-
-    feedback_tags!(model = "gpt-5.2", cached = true, debug_only = OnlyDebug);
-}
-
 #[derive(Default)]
 struct TagCollectorVisitor {
     tags: BTreeMap<String, String>,

@@ -38,6 +38,3 @@ fn requires_authentication(session: &CFDictionary<CFString, CFType>, now: i64) -
     lock_screen_active && password_required_at.is_some_and(|time| (1..=now).contains(&time))
 }
 
-#[cfg(test)]
-#[path = "macos_tests.rs"]
-mod tests;

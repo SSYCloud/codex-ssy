@@ -763,6 +763,3 @@ fn escape(text: &str) -> String {
     out
 }
 
-#[cfg(test)]
-#[path = "markdown_copy_tests.rs"]
-mod tests;

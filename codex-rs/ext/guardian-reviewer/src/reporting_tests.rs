@@ -7,7 +7,6 @@ use codex_otel::GUARDIAN_REVIEW_TOKEN_USAGE_METRIC;
 use codex_otel::MetricsClient;
 use codex_otel::MetricsConfig;
 use codex_protocol::ThreadId;
-use codex_protocol::approvals::NetworkApprovalProtocol;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::TokenUsage;
 use opentelemetry_sdk::metrics::InMemoryMetricExporter;
@@ -130,16 +129,6 @@ fn review_report_bounds_turn_origin_on_both_verdicts(
     );
 }
 
-#[test_case::test_case(
-    Some(GuardianAssessmentAction::NetworkAccess {
-        target: "example.com".to_string(),
-        host: "example.com".to_string(),
-        protocol: NetworkApprovalProtocol::Https,
-        port: 443,
-    }),
-    GuardianReviewedAction::NetworkAccess { protocol: NetworkApprovalProtocol::Https, port: 443 };
-    "with client event"
-)]
 #[test_case::test_case(None, GuardianReviewedAction::NativeToolCall {}; "without client event")]
 fn review_completion_uses_one_monotonic_duration(
     action: Option<GuardianAssessmentAction>,

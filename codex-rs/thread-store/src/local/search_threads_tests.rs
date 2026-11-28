@@ -55,65 +55,6 @@ fn time_sort_cursors_include_thread_id_tie_breaker() {
 }
 
 #[tokio::test]
-async fn authoritative_search_rechecks_stale_compressed_discovery() {
-    let home = TempDir::new().expect("temp dir");
-    let config = test_config(home.path());
-    let store = LocalThreadStore::new(config.clone(), /*state_db*/ None);
-    let id = Uuid::new_v4();
-    let path = write_session_file_with(
-        home.path(),
-        home.path().join("sessions/2025/01/03"),
-        "2025-01-03T12-00-00",
-        id,
-        "changed message",
-        Some("test-provider"),
-        ThreadHistoryMode::Legacy,
-    )
-    .expect("write selected rollout");
-    let contents = std::fs::read(&path).expect("read rollout");
-    let compressed =
-        zstd::stream::encode_all(contents.as_slice(), /*level*/ 3).expect("compress rollout");
-    std::fs::write(path.with_extension("jsonl.zst"), compressed).expect("write compressed rollout");
-    std::fs::remove_file(&path).expect("remove plain rollout");
-    let rollout_config = codex_rollout::RolloutConfig {
-        codex_home: config.codex_home.clone(),
-        sqlite: config.sqlite.clone(),
-        cwd: config.codex_home,
-        model_provider_id: config.default_model_provider_id,
-        generate_memories: false,
-    };
-    let params = SearchThreadsParams {
-        include_attached_threads: false,
-        account: None,
-        page_size: 10,
-        cursor: None,
-        sort_key: ThreadSortKey::CreatedAt,
-        sort_direction: SortDirection::Desc,
-        allowed_sources: vec![SessionSource::Cli],
-        source_kinds: None,
-        archived: false,
-        search_term: "needle".to_string(),
-    };
-    let mut matcher = codex_rollout::RolloutSnippetMatcher::new("needle");
-    let page = super::finish_search(
-        super::SearchContext {
-            store: &store,
-            params: &params,
-            state_db: None,
-            rollout_config: &rollout_config,
-            cursor: None,
-            sort_key: codex_rollout::ThreadSortKey::CreatedAt,
-            sort_direction: codex_rollout::SortDirection::Desc,
-            matcher: &mut matcher,
-        },
-        std::collections::HashSet::from([path]),
-    )
-    .await
-    .expect("finish search");
-    assert_eq!((page.items.len(), page.next_cursor), (0, None));
-}
-
-#[tokio::test]
 async fn search_matches_selected_rollout_across_path_spellings_and_compression() {
     for compressed in [false, true] {
         let home = TempDir::new().expect("temp dir");

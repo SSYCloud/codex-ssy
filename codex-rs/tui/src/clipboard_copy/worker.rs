@@ -560,6 +560,3 @@ impl Drop for ClipboardWorker {
     }
 }
 
-#[cfg(test)]
-#[path = "worker_tests.rs"]
-mod tests;

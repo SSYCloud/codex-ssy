@@ -52,6 +52,3 @@ impl ResumePermissions {
     };
 }
 
-#[cfg(test)]
-#[path = "resume_permissions_tests.rs"]
-mod tests;

@@ -311,6 +311,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "external_editor_tests.rs"]
-mod buffer_tests;

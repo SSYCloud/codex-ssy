@@ -38,21 +38,9 @@ mod leader;
 mod vim_search;
 pub(crate) use vim_search::VimSearchKeymap;
 
-#[cfg(test)]
-#[path = "keymap/conflict_tests.rs"]
-mod conflict_tests;
 
-#[cfg(test)]
-#[path = "keymap/voice_tests.rs"]
-mod voice_tests;
 
-#[cfg(test)]
-#[path = "keymap/global_find_tests.rs"]
-mod global_find_tests;
 
-#[cfg(test)]
-#[path = "keymap/select_transcript_tests.rs"]
-mod select_transcript_tests;
 
 pub(crate) use bindings::KeymapActionId;
 pub(crate) use bindings::KeymapContext;

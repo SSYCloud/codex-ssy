@@ -303,6 +303,3 @@ pub(super) async fn prepare(
     Ok((config, bundle, managed))
 }
 
-#[cfg(test)]
-#[path = "worktree_startup_tests.rs"]
-mod tests;

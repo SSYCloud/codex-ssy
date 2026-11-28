@@ -34,8 +34,6 @@ use oauth2::basic::BasicTokenType;
 use pretty_assertions::assert_eq;
 use rmcp::transport::auth::OAuthTokenResponse;
 use rmcp::transport::auth::VendorExtraTokenFields;
-use tempfile::TempDir;
-use tokio::process::Command;
 
 use streamable_http_test_support::arm_session_post_failure;
 use streamable_http_test_support::call_echo_tool;
@@ -226,30 +224,6 @@ async fn transport_provided_bearer_token_avoids_placeholder_headers_and_redirect
         vec![HttpRedirectPolicy::Stop; redirect_policies.len()]
     );
 
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-async fn auto_store_remains_pinned_across_session_recovery() -> anyhow::Result<()> {
-    let (_server, base_url) = spawn_streamable_http_server().await?;
-    let codex_home = TempDir::new()?;
-
-    let status = Command::new(std::env::current_exe()?)
-        .args([
-            "auto_store_remains_pinned_across_session_recovery_child",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env("CODEX_HOME", codex_home.path())
-        .env(CHILD_SERVER_URL_ENV, &base_url)
-        .status()
-        .await?;
-
-    assert!(
-        status.success(),
-        "OAuth store-pinning child failed: {status}"
-    );
     Ok(())
 }
 

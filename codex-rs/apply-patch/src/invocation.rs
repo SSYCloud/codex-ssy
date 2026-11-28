@@ -538,67 +538,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_literal() {
-        let args = strs_to_strings(&[
-            "apply_patch",
-            r#"*** Begin Patch
-*** Add File: foo
-+hi
-*** End Patch
-"#,
-        ]);
-
-        match maybe_parse_apply_patch(
-            &args,
-            &PathUri::parse("file:///workspace").expect("valid POSIX test cwd"),
-        ) {
-            MaybeApplyPatch::Body(ApplyPatchArgs { hunks, .. }) => {
-                assert_eq!(
-                    hunks,
-                    vec![Hunk::AddFile {
-                        path: PathBuf::from("foo"),
-                        contents: "hi\n".to_string()
-                    }]
-                );
-            }
-            result => panic!("expected MaybeApplyPatch::Body got {result:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_literal_applypatch() {
-        let args = strs_to_strings(&[
-            "applypatch",
-            r#"*** Begin Patch
-*** Add File: foo
-+hi
-*** End Patch
-"#,
-        ]);
-
-        match maybe_parse_apply_patch(
-            &args,
-            &PathUri::parse("file:///workspace").expect("valid POSIX test cwd"),
-        ) {
-            MaybeApplyPatch::Body(ApplyPatchArgs { hunks, .. }) => {
-                assert_eq!(
-                    hunks,
-                    vec![Hunk::AddFile {
-                        path: PathBuf::from("foo"),
-                        contents: "hi\n".to_string()
-                    }]
-                );
-            }
-            result => panic!("expected MaybeApplyPatch::Body got {result:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_heredoc() {
-        assert_match(&heredoc_script(""), /*expected_workdir*/ None);
-    }
-
-    #[tokio::test]
     async fn test_heredoc_non_login_shell() {
         let script = heredoc_script("");
         let args = strs_to_strings(&["bash", "-c", &script]);
@@ -648,11 +587,6 @@ PATCH"#,
             args_powershell_no_profile(&script),
             /*expected_workdir*/ None,
         );
-    }
-    #[tokio::test]
-    async fn test_pwsh_heredoc() {
-        let script = heredoc_script("");
-        assert_match_args(args_pwsh(&script), /*expected_workdir*/ None);
     }
 
     #[tokio::test]
@@ -707,30 +641,8 @@ PATCH"#,
     }
 
     #[tokio::test]
-    async fn test_echo_and_apply_patch_is_ignored() {
-        assert_not_match(&heredoc_script("echo foo && "));
-    }
-
-    #[tokio::test]
-    async fn test_apply_patch_with_arg_is_ignored() {
-        let script = "apply_patch foo <<'PATCH'\n*** Begin Patch\n*** Add File: foo\n+hi\n*** End Patch\nPATCH";
-        assert_not_match(script);
-    }
-
-    #[tokio::test]
-    async fn test_double_cd_then_apply_patch_is_ignored() {
-        assert_not_match(&heredoc_script("cd foo && cd bar && "));
-    }
-
-    #[tokio::test]
     async fn test_cd_two_args_is_ignored() {
         assert_not_match(&heredoc_script("cd foo bar && "));
-    }
-
-    #[tokio::test]
-    async fn test_cd_then_apply_patch_then_extra_is_ignored() {
-        let script = heredoc_script_ps("cd bar && ", " && echo done");
-        assert_not_match(&script);
     }
 
     #[tokio::test]

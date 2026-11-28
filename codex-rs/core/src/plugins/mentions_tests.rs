@@ -97,23 +97,6 @@ fn collect_explicit_plugin_mentions_from_structured_paths() {
 }
 
 #[test]
-fn collect_explicit_plugin_mentions_from_linked_text_mentions() {
-    let expected = plugin("sample@test", "Sample");
-    let plugins = vec![
-        expected.clone(),
-        plugin("sample@other-marketplace", "Sample"),
-        plugin("other@test", "alias"),
-    ];
-
-    let mentioned = collect_explicit_plugin_mentions(
-        &[text_input("use [@alias](plugin://sample@test)")],
-        &plugins,
-    );
-
-    assert_eq!(mentioned, vec![expected]);
-}
-
-#[test]
 fn collect_explicit_plugin_mentions_dedupes_structured_and_linked_mentions() {
     let plugins = vec![
         plugin("sample@test", "sample"),

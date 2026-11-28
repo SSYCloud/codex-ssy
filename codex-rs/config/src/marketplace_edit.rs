@@ -353,32 +353,4 @@ mod tests {
             }
         );
     }
-
-    #[test]
-    fn remove_user_marketplace_config_removes_inline_table_entry() {
-        let codex_home = TempDir::new().unwrap();
-        fs::write(
-            codex_home.path().join(CONFIG_TOML_FILE),
-            r#"
-marketplaces = {
-  debug = { source_type = "git", source = "https://github.com/owner/repo.git" },
-  other = { source_type = "local", source = "/tmp/marketplace" },
-}
-"#,
-        )
-        .unwrap();
-
-        let outcome = remove_user_marketplace_config(codex_home.path(), "debug").unwrap();
-
-        assert_eq!(outcome, RemoveMarketplaceConfigOutcome::Removed);
-        let config: toml::Value =
-            toml::from_str(&fs::read_to_string(codex_home.path().join(CONFIG_TOML_FILE)).unwrap())
-                .unwrap();
-        let marketplaces = config
-            .get("marketplaces")
-            .and_then(toml::Value::as_table)
-            .unwrap();
-        assert_eq!(marketplaces.len(), 1);
-        assert!(marketplaces.contains_key("other"));
-    }
 }

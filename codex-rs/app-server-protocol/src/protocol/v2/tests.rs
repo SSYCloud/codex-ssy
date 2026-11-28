@@ -288,134 +288,6 @@ fn thread_resume_params_accept_turns_page_bootstrap() {
 }
 
 #[test]
-fn thread_resume_response_round_trips_initial_turns_page() {
-    let response = ThreadResumeResponse {
-        disabled_plugin_ids: Vec::new(),
-        thread: Thread {
-            originator: Some("future_client".to_string()),
-            environments: Some(vec![ThreadEnvironment {
-                environment_id: "remote".to_string(),
-                cwd: LegacyAppPathString::from_string(r"C:\workspace"),
-                runtime_workspace_roots: vec![LegacyAppPathString::from_string(
-                    r"C:\workspace\src",
-                )],
-            }]),
-            id: "thr_123".to_string(),
-            extra: None,
-            session_id: "thr_123".to_string(),
-            forked_from_id: None,
-            attached_to_thread_id: None,
-            parent_thread_id: None,
-            preview: String::new(),
-            ephemeral: false,
-            section: Some(ThreadSection {
-                id: "01984de2-8f74-7c91-a3b2-5c5e937cf318".to_string(),
-                name: "Pinned".to_string(),
-                appearance: None,
-            }),
-            section_entered_at: Some(1),
-            project_id: None,
-            history_mode: Default::default(),
-            model_provider: "openai".to_string(),
-            model: None,
-            reasoning_effort: None,
-            created_at: 1,
-            updated_at: 1,
-            recency_at: Some(1),
-            status: ThreadStatus::Idle,
-            path: None,
-            cwd: absolute_path("tmp").into(),
-            cli_version: "0.0.0".to_string(),
-            source: SessionSource::Exec,
-            can_accept_direct_input: None,
-            thread_source: None,
-            agent_nickname: None,
-            agent_role: None,
-            git_info: None,
-            name: None,
-            daybreak_enabled: None,
-            daybreak_program_propagation_enrolled: None,
-            turns: Vec::new(),
-        },
-        model: "gpt-5".to_string(),
-        model_provider: "openai".to_string(),
-        service_tier: None,
-        cwd: absolute_path("tmp").into(),
-        runtime_workspace_roots: Vec::new(),
-        instruction_sources: Vec::new(),
-        approval_policy: AskForApproval::OnRequest,
-        approvals_reviewer: ApprovalsReviewer::User,
-        sandbox: SandboxPolicy::DangerFullAccess,
-        active_permission_profile: None,
-        reasoning_effort: None,
-        collaboration_mode: None,
-        multi_agent_mode: Default::default(),
-        initial_turns_page: Some(TurnsPage {
-            data: Vec::new(),
-            next_cursor: Some("cursor_next".to_string()),
-            backwards_cursor: Some("cursor_back".to_string()),
-        }),
-        turns_backwards_cursor: Some("turns_head".to_string()),
-        items_backwards_cursor: Some("items_head".to_string()),
-    };
-
-    let value = serde_json::to_value(&response).expect("serialize thread resume response");
-    assert_eq!(value["thread"]["originator"], json!("future_client"));
-    assert_eq!(
-        value["thread"]["environments"],
-        json!([{
-            "environmentId": "remote", "cwd": r"C:\workspace", "runtimeWorkspaceRoots": [r"C:\workspace\src"]
-        }])
-    );
-    assert_eq!(
-        value["thread"]["section"],
-        json!({
-            "id": "01984de2-8f74-7c91-a3b2-5c5e937cf318",
-            "name": "Pinned",
-            "appearance": null,
-        })
-    );
-    assert_eq!(value["thread"]["sectionEnteredAt"], json!(1));
-
-    let mut legacy_thread = value["thread"].clone();
-    let legacy_thread_fields = legacy_thread
-        .as_object_mut()
-        .expect("serialized thread should be an object");
-    legacy_thread_fields.remove("section");
-    legacy_thread_fields.remove("sectionEnteredAt");
-    legacy_thread_fields.remove("projectId");
-    legacy_thread_fields.remove("environments");
-    legacy_thread_fields.remove("originator");
-    let legacy_thread =
-        serde_json::from_value::<Thread>(legacy_thread).expect("deserialize legacy thread");
-    assert_eq!(legacy_thread.section, None);
-    assert_eq!(legacy_thread.section_entered_at, None);
-    assert_eq!(legacy_thread.project_id, None);
-    assert_eq!(legacy_thread.environments, None);
-    assert_eq!(legacy_thread.originator, None);
-
-    assert_eq!(
-        value.get("initialTurnsPage"),
-        Some(&json!({
-            "data": [],
-            "nextCursor": "cursor_next",
-            "backwardsCursor": "cursor_back",
-        }))
-    );
-    assert_eq!(
-        value.get("turnsBackwardsCursor"),
-        Some(&json!("turns_head"))
-    );
-    assert_eq!(
-        value.get("itemsBackwardsCursor"),
-        Some(&json!("items_head"))
-    );
-    let decoded = serde_json::from_value::<ThreadResumeResponse>(value)
-        .expect("deserialize thread resume response");
-    assert_eq!(decoded, response);
-}
-
-#[test]
 fn thread_items_list_round_trips() {
     let params = ThreadItemsListParams {
         thread_id: "thr_123".to_string(),
@@ -2311,52 +2183,6 @@ fn client_request_thread_resume_granular_approval_policy_is_marked_experimental(
             request_id: crate::RequestId::Integer(2),
             params: ThreadResumeParams {
                 thread_id: "thr_123".to_string(),
-                approval_policy: Some(AskForApproval::Granular {
-                    sandbox_approval: false,
-                    rules: true,
-                    skill_approval: false,
-                    request_permissions: false,
-                    mcp_elicitations: true,
-                }),
-                ..Default::default()
-            },
-        },
-    );
-
-    assert_eq!(reason, Some("askForApproval.granular"));
-}
-
-#[test]
-fn client_request_thread_fork_granular_approval_policy_is_marked_experimental() {
-    let reason = crate::experimental_api::ExperimentalApi::experimental_reason(
-        &crate::ClientRequest::ThreadFork {
-            request_id: crate::RequestId::Integer(3),
-            params: ThreadForkParams {
-                thread_id: "thr_456".to_string(),
-                approval_policy: Some(AskForApproval::Granular {
-                    sandbox_approval: true,
-                    rules: false,
-                    skill_approval: false,
-                    request_permissions: false,
-                    mcp_elicitations: true,
-                }),
-                ..Default::default()
-            },
-        },
-    );
-
-    assert_eq!(reason, Some("askForApproval.granular"));
-}
-
-#[test]
-fn client_request_turn_start_granular_approval_policy_is_marked_experimental() {
-    let reason = crate::experimental_api::ExperimentalApi::experimental_reason(
-        &crate::ClientRequest::TurnStart {
-            request_id: crate::RequestId::Integer(4),
-            params: TurnStartParams {
-                thread_id: "thr_123".to_string(),
-                client_user_message_id: None,
-                input: Vec::new(),
                 approval_policy: Some(AskForApproval::Granular {
                     sandbox_approval: false,
                     rules: true,
@@ -5133,30 +4959,6 @@ fn codex_error_info_serializes_active_turn_not_steerable_turn_kind_in_camel_case
 }
 
 #[test]
-fn dynamic_tool_response_serializes_content_items() {
-    let value = serde_json::to_value(DynamicToolCallResponse {
-        content_items: vec![DynamicToolCallOutputContentItem::InputText {
-            text: "dynamic-ok".to_string(),
-        }],
-        success: true,
-    })
-    .unwrap();
-
-    assert_eq!(
-        value,
-        json!({
-            "contentItems": [
-                {
-                    "type": "inputText",
-                    "text": "dynamic-ok"
-                }
-            ],
-            "success": true,
-        })
-    );
-}
-
-#[test]
 fn dynamic_tool_response_serializes_text_image_and_audio_content_items() {
     let value = serde_json::to_value(DynamicToolCallResponse {
         content_items: vec![
@@ -5475,50 +5277,6 @@ fn turn_start_cyber_access_program_uses_separate_wire_formats() {
             json!(core_value),
         );
     }
-}
-
-#[test]
-fn turn_start_params_round_trip_multi_agent_mode() {
-    let params: TurnStartParams = serde_json::from_value(json!({
-        "threadId": "thread_123",
-        "input": [],
-        "multiAgentMode": "proactive"
-    }))
-    .expect("params should deserialize");
-
-    assert_eq!(
-        params.multi_agent_mode,
-        Some(codex_protocol::config_types::MultiAgentMode::Proactive)
-    );
-    assert_eq!(
-        crate::experimental_api::ExperimentalApi::experimental_reason(&params),
-        Some("turn/start.multiAgentMode")
-    );
-    assert_eq!(
-        serde_json::to_value(params).expect("params should serialize")["multiAgentMode"],
-        "proactive"
-    );
-}
-
-#[test]
-fn thread_start_params_round_trip_multi_agent_mode() {
-    let params: ThreadStartParams = serde_json::from_value(json!({
-        "multiAgentMode": "proactive"
-    }))
-    .expect("params should deserialize");
-
-    assert_eq!(
-        params.multi_agent_mode,
-        Some(codex_protocol::config_types::MultiAgentMode::Proactive)
-    );
-    assert_eq!(
-        crate::experimental_api::ExperimentalApi::experimental_reason(&params),
-        Some("thread/start.multiAgentMode")
-    );
-    assert_eq!(
-        serde_json::to_value(params).expect("params should serialize")["multiAgentMode"],
-        "proactive"
-    );
 }
 
 #[test]

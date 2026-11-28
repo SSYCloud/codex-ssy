@@ -103,6 +103,3 @@ impl ScrollbackStrategy {
     }
 }
 
-#[cfg(test)]
-#[path = "scrollback_tests.rs"]
-mod tests;

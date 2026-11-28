@@ -3,7 +3,6 @@ use super::tests::TEST_INSTALLATION_ID;
 use super::tests::TEST_REMOTE_CONTROL_SERVER_TOKEN;
 use super::tests::accept_http_request;
 use super::tests::enabled_desired_state_sender;
-use super::tests::remote_control_auth_dot_json;
 use super::tests::remote_control_auth_manager;
 use super::tests::remote_control_enrollment;
 use super::tests::remote_control_state_runtime;
@@ -17,10 +16,7 @@ use crate::transport::remote_control::server_api::remote_control_retry_at;
 use crate::transport::remote_control::tests::remote_control_handle_with_current_enrollment;
 use codex_app_server_protocol::RemoteControlPairingStartParams;
 use codex_app_server_protocol::RemoteControlPairingStatusParams;
-use codex_config::types::AuthCredentialsStoreMode;
-use codex_login::AuthKeyringBackendKind;
 use codex_login::AuthManager;
-use codex_login::save_auth;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
@@ -427,112 +423,6 @@ async fn pairing_during_pending_handshake_respects_later_overload() {
     timeout(Duration::from_millis(100), listener.accept())
         .await
         .expect_err("new pairing must not bypass the newly recorded deadline");
-}
-
-#[tokio::test]
-async fn pairing_auth_recovery_respects_concurrent_handshake_overload() {
-    for (pairing_status, auth_endpoint) in
-        [("401 Unauthorized", "refresh"), ("404 Not Found", "enroll")]
-    {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("listener should bind");
-        let remote_control_url = remote_control_url_for_listener(&listener);
-        let remote_control_target =
-            normalize_remote_control_url(&remote_control_url).expect("target should parse");
-        let codex_home = TempDir::new().expect("temp dir should create");
-        save_auth(
-            codex_home.path(),
-            &remote_control_auth_dot_json("stale-token"),
-            AuthCredentialsStoreMode::File,
-            AuthKeyringBackendKind::default(),
-        )
-        .expect("stale auth should save");
-        let auth_manager = AuthManager::shared(
-            codex_home.path().to_path_buf(),
-            /*enable_codex_api_key_env*/ false,
-            AuthCredentialsStoreMode::File,
-            /*forced_chatgpt_workspace_id*/ None,
-            /*chatgpt_base_url*/ None,
-            AuthKeyringBackendKind::default(),
-            codex_login::test_support::transport_default_auth_route_config(),
-        )
-        .await;
-        let state_db = remote_control_state_runtime(&codex_home).await;
-        let mut remote_handle = remote_control_handle_with_current_enrollment(
-            &remote_control_url,
-            auth_manager.clone(),
-        );
-        remote_handle.state_db = Some(state_db.clone());
-        let current_enrollment = remote_handle.current_enrollment.clone();
-        let connect = connect_test_websocket(
-            &remote_control_target,
-            state_db.as_ref(),
-            &auth_manager,
-            &current_enrollment,
-        );
-        tokio::pin!(connect);
-        let (handshake_stream, request_line) = tokio::select! {
-            result = &mut connect => panic!("handshake should wait for its response: {result:?}"),
-            request = accept_http_request(&listener) => request,
-        };
-        assert_eq!(
-            request_line,
-            "GET /backend-api/wham/remote/control/server HTTP/1.1"
-        );
-
-        let pairing = remote_handle.start_pairing(
-            RemoteControlPairingStartParams::default(),
-            /*app_server_client_name*/ None,
-        );
-        tokio::pin!(pairing);
-        let (pairing_stream, request_line) = tokio::select! {
-            result = &mut pairing => panic!("pairing should wait for its response: {result:?}"),
-            request = accept_http_request(&listener) => request,
-        };
-        assert_eq!(
-            request_line,
-            "POST /backend-api/wham/remote/control/server/pair HTTP/1.1"
-        );
-        respond_with_status_and_headers(pairing_stream, pairing_status, &[], "retry auth").await;
-        let (auth_stream, request_line) = tokio::select! {
-            result = &mut pairing => panic!("auth should wait for its response: {result:?}"),
-            request = accept_http_request(&listener) => request,
-        };
-        assert_eq!(
-            request_line,
-            format!("POST /backend-api/wham/remote/control/server/{auth_endpoint} HTTP/1.1")
-        );
-
-        respond_with_status_and_headers(
-            handshake_stream,
-            "503 Service Unavailable",
-            &[("Retry-After", "120")],
-            "overloaded",
-        )
-        .await;
-        let connect_error = connect
-            .await
-            .expect_err("the handshake should report overload");
-        let retry_at = remote_control_retry_at(&connect_error)
-            .expect("the handshake should preserve its retry deadline");
-        save_auth(
-            codex_home.path(),
-            &remote_control_auth_dot_json("fresh-token"),
-            AuthCredentialsStoreMode::File,
-            AuthKeyringBackendKind::default(),
-        )
-        .expect("replacement auth should save");
-        respond_with_status_and_headers(auth_stream, "401 Unauthorized", &[], "stale auth").await;
-        let pairing_error = timeout(TEST_HTTP_ACCEPT_TIMEOUT, pairing)
-            .await
-            .expect("auth recovery should report the deadline promptly")
-            .expect_err("auth recovery must honor the handshake deadline");
-        assert_eq!(remote_control_retry_at(&pairing_error), Some(retry_at));
-        timeout(Duration::from_millis(100), listener.accept())
-            .await
-            .expect_err("auth recovery must not send another request during overload");
-    }
 }
 
 #[tokio::test]

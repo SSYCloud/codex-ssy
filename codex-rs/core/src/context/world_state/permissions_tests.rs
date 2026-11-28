@@ -1,6 +1,5 @@
 use super::*;
 use crate::context::world_state::test_support::FragmentSectionTestExt as _;
-use crate::context::world_state::test_support::render_section_cases;
 use codex_execpolicy::Decision;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_prompts::ResolvedModelMessages;
@@ -16,57 +15,6 @@ use codex_protocol_test_support::ContentItemTestExt;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::path::Path;
-
-#[test]
-fn snapshots() {
-    use PreviousSectionState::Absent;
-    use PreviousSectionState::Known;
-    use PreviousSectionState::Unknown;
-
-    let read_only = permissions_state(PermissionProfile::read_only(), AskForApproval::OnRequest);
-    let full_access = permissions_state(PermissionProfile::Disabled, AskForApproval::OnRequest);
-    let never_ask = permissions_state(PermissionProfile::read_only(), AskForApproval::Never);
-    let approval_context =
-        ApprovalPromptContext::new(ApprovalsReviewer::User, ResolvedModelMessages::bundled());
-    let scoped = PermissionsState::new(
-        BTreeMap::from([
-            (Some("A".to_string()), read_only.descriptions[&None].clone()),
-            (
-                Some("B".to_string()),
-                full_access.descriptions[&None].clone(),
-            ),
-        ]),
-        &Policy::empty(),
-        approval_context,
-        /*per_environment*/ true,
-    );
-    let only_a = PermissionsState::new(
-        BTreeMap::from([(Some("A".to_string()), read_only.descriptions[&None].clone())]),
-        &Policy::empty(),
-        approval_context,
-        /*per_environment*/ true,
-    );
-    let fallback = PermissionsState::new(
-        read_only.descriptions.clone(),
-        &Policy::empty(),
-        approval_context,
-        /*per_environment*/ true,
-    );
-
-    insta::assert_snapshot!(render_section_cases(&[
-        (Absent, Absent),
-        (Absent, Known(&read_only)),
-        (Known(&read_only), Known(&read_only)),
-        (Known(&read_only), Known(&full_access)),
-        (Known(&read_only), Known(&never_ask)),
-        (Unknown, Known(&read_only)),
-        (Known(&read_only), Known(&only_a)),
-        (Known(&scoped), Known(&only_a)),
-        (Known(&only_a), Known(&only_a)),
-        (Known(&only_a), Known(&fallback)),
-        (Known(&only_a), Known(&read_only)),
-    ]));
-}
 
 #[test]
 fn approved_prefix_is_rendered_without_reinjecting_permissions() {

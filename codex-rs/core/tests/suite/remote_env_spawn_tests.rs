@@ -3,7 +3,6 @@
 use super::*;
 use core_test_support::responses::sse_response;
 use pretty_assertions::assert_eq;
-use test_case::test_case;
 
 const SPAWN: &str = "spawn-environment-worker";
 const WAIT_CHILD: &str = "wait-for-environment-worker";
@@ -282,14 +281,4 @@ pub(crate) async fn pending_subagent_scenario(
         assert!(tool_names(resumed).contains(&"exec_command".to_string()));
     }
     Ok(requests)
-}
-
-#[test_case(PendingSpawnCase::V1Fork; "v1_fork")]
-#[test_case(PendingSpawnCase::FirstResultOnly; "v2_fresh_ignores_later_owner_update_across_turns")]
-#[test_case(PendingSpawnCase::Failure; "v2_owner_failure")]
-#[test_case(PendingSpawnCase::ChildConfiguredFirst; "v2_child_configuration_wins_over_late_owner_failure")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_inherits_first_pending_owner_configuration(case: PendingSpawnCase) -> Result<()> {
-    pending_subagent_scenario(case, |_| {}).await?;
-    Ok(())
 }

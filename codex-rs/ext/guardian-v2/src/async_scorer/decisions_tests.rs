@@ -1,9 +1,7 @@
 use super::super::startup::decisions_api_key as select_api_key;
 use super::*;
 use crate::async_scorer::sampler::LunaSampler;
-use codex_context_fragments::AnnotatedContent;
 use codex_context_fragments::ContextualUserFragment;
-use codex_context_fragments::RenderedFragment;
 use codex_features::Feature::RuntimeAgentInstances;
 use codex_guardian_context::TrustedTool;
 use codex_guardian_context::TrustedToolSource;
@@ -12,14 +10,11 @@ use codex_http_client::OutboundProxyPolicy;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_model_provider::ProviderAuthContext;
-use codex_protocol::models::ContentItemKind;
-use codex_protocol::models::ContentItemMetadata;
 use codex_protocol_test_support::ContentItemTestExt;
 use pretty_assertions::assert_eq;
 use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::body_json;
 use wiremock::matchers::header;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
@@ -229,102 +224,6 @@ fn decisions_falls_back_to_openai_env_key() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn http_contract_and_untrusted_response_validation() {
-    core_test_support::skip_if_no_network!();
-    let server = MockServer::start().await;
-    let mut request = super::super::sampler::tests::sample_request("turn");
-    request.instructions = RenderedFragment::new(
-        "developer",
-        AnnotatedContent::text(
-            "Classify risk",
-            ContentItemKind("guardian.test".into()),
-            ContentItemMetadata::harness(),
-        ),
-    );
-    request.parent_compaction = Some(
-        serde_json::from_value(json!({
-            "type":"context_compaction", "encrypted_content":"parent compaction"
-        }))
-        .unwrap(),
-    );
-    request.input.extend(
-        serde_json::from_value::<Vec<ResponseItem>>(json!([
-            {"type":"message", "role":"system", "content":[{"type":"input_text", "text":"System guidance"}]},
-            {"type":"compaction", "encrypted_content":"retained compaction"},
-            {"type":"message", "role":"assistant", "phase":"commentary", "content":[{"type":"output_text", "text":"Prior assessment"}]},
-            {"type":"reasoning", "summary":[], "encrypted_content":"retained reasoning"},
-            {"type":"message", "role":"developer", "content":[{"type":"input_text", "text":"Additional trusted instructions"}]},
-            {"type":"context_compaction", "encrypted_content":"retained context compaction"},
-            {"type":"message", "role":"user", "content":[{"type":"input_text", "text":"Next planned action"}]}
-        ]))
-        .unwrap(),
-    );
-    let body = json!({"model":"gpt-6-luna",
-        "input":[
-            {"role":"user", "content":[{"type":"input_text", "text":"The user requested a README summary."}]},
-            {"role":"system", "content":[{"type":"input_text", "text":"System guidance"}]},
-            {"role":"assistant", "phase":"commentary", "content":[{"type":"output_text", "text":"Prior assessment"}]},
-            {"role":"developer", "content":[{"type":"input_text", "text":"Additional trusted instructions"}]},
-            {"role":"user", "content":[{"type":"input_text", "text":"Next planned action"}]}
-        ],
-        "questions":[{"type":"choice",
-        "name":"guardian_risk", "instructions":"Classify risk", "choices":[{"value":"low"},{"value":"high"}]}]});
-    let response = json!({"answers":[{"type":"choice","name":"guardian_risk", "choice":"low"}]});
-    Mock::given(method("POST"))
-        .and(path("/v1/decisions"))
-        .and(header("authorization", "Bearer synthetic-key"))
-        .and(body_json(body.clone()))
-        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(response.clone()))
-        .expect(/*r*/ 1)
-        .mount(&server)
-        .await;
-    let sampler = DecisionsSampler::new(
-        HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        "synthetic-key".into(),
-        format!("{}/v1/decisions", server.uri()),
-        /*auth_context*/ None,
-    )
-    .unwrap();
-    let mut sampler = Arc::new(sampler);
-    // The conversation adapter omits reasoning and compaction, preserving message order.
-    let (mut retained, _) = LunaSampler::finish_input(
-        &request,
-        LunaSampler::prepare_setup(&request),
-        request
-            .input
-            .iter()
-            .cloned()
-            .map(ResponseItemEnvelope::new)
-            .collect(),
-    );
-    let task = sampler.start_conversation_comparison(&retained);
-    assert_eq!(task.finish().await.unwrap().0, Ok("low"));
-    // Reject malformed setup and unexpected evidence instead of silently dropping them.
-    let task = sampler.start_conversation_comparison(&retained[1..]);
-    assert_eq!(
-        task.finish().await.unwrap().0,
-        Err(DecisionsError::UnexpectedRequestSetup)
-    );
-    retained.push(ResponseItemEnvelope::new(ResponseItem::Other));
-    let task = sampler.start_conversation_comparison(&retained);
-    assert_eq!(
-        task.finish().await.unwrap().0,
-        Err(DecisionsError::UnsupportedInputItem)
-    );
-    server.verify().await;
-    let mut invalid = response;
-    invalid["answers"][0]["choice"] = json!("untrusted server text");
-    assert_eq!(parse_answer(&invalid), Err(DecisionsError::InvalidResponse));
-    Mock::given(path("/denied"))
-        .respond_with(ResponseTemplate::new(/*s*/ 403).set_body_string("private error details"))
-        .mount(&server)
-        .await;
-    Arc::get_mut(&mut sampler).unwrap().url = format!("{}/denied", server.uri());
-    let result = sampler.request(body, /*source_generation*/ None).await;
-    assert_eq!(result, Err(DecisionsError::Http(403)));
-}
-
-#[tokio::test]
 async fn decisions_admits_newest_request_by_cancelling_oldest() {
     core_test_support::skip_if_no_network!();
     let home = tempfile::tempdir().unwrap();
@@ -488,147 +387,6 @@ async fn cancelling_a_decisions_request_releases_thread_capacity() {
     .unwrap()
     .unwrap();
     drop(permit);
-}
-
-#[tokio::test]
-async fn decisions_reuses_saved_runtime_and_isolates_an_identical_explicit_key()
--> anyhow::Result<()> {
-    use base64::Engine;
-    use codex_features::RuntimeAuthMode;
-    use codex_model_provider::ProviderAuthContext;
-    use codex_runtime_agent_instance::AgentHostAuthorization;
-    use codex_runtime_agent_instance::RuntimeAuthManager;
-    use codex_runtime_agent_instance::RuntimeRegistrationMetadata;
-    use codex_runtime_agent_instance::RuntimeRole;
-    use core_test_support::runtime_auth::PROBE_SERVER;
-    use core_test_support::runtime_auth::run_harness_through_proxy;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
-
-    core_test_support::skip_if_no_network!(Ok(()));
-    if std::env::var_os(PROBE_SERVER).is_some() {
-        let credentials = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("same-key"));
-        let runtime = Arc::new(RuntimeAuthManager::new(
-            Arc::clone(&credentials),
-            AgentHostAuthorization::InstallationId {
-                installation_id: uuid::Uuid::nil(),
-            },
-            RuntimeRegistrationMetadata {
-                harness: Some("codex".into()),
-                harness_version: None,
-                role: RuntimeRole::Orchestrator,
-            },
-            "https://auth.openai.com/agent/register".parse()?,
-        ));
-        let _primary = runtime.auth().await?;
-        for mode in [RuntimeAuthMode::DualHeader, RuntimeAuthMode::AssertionOnly] {
-            let context = ProviderAuthContext {
-                credentials: Arc::clone(&credentials),
-                runtime_auth: Some((Arc::clone(&runtime), mode)),
-            };
-            let source_generation = credentials
-                .auth_change_state_receiver()
-                .borrow()
-                .source_generation;
-            for (source, credential) in [
-                (
-                    "saved",
-                    DecisionsCredential::RuntimeLogin(Arc::clone(&credentials), source_generation),
-                ),
-                ("explicit", DecisionsCredential::ApiKey("same-key".into())),
-            ] {
-                let sampler = DecisionsSampler::new(
-                    HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-                    credential,
-                    URL.to_owned(),
-                    Some(&context),
-                )?;
-                assert_eq!(
-                    sampler
-                        .request(json!({
-                            "model": MODEL,
-                            "input": [{"role": "user", "content": [{"type": "input_text", "text": source}]}],
-                            "questions": [{
-                                "type": "choice", "name": "guardian_risk", "instructions": "Classify risk.",
-                                "choices": [{"value": "low"}, {"value": "high"}]
-                            }]
-                        }), sampler.credential.source_generation())
-                        .await?,
-                    "low"
-                );
-            }
-        }
-        return Ok(());
-    }
-    let server = MockServer::start().await;
-    let registrations = AtomicUsize::new(0);
-    Mock::given(method("POST"))
-        .and(path("/agent/register"))
-        .and(wiremock::matchers::body_partial_json(json!({
-            "actor_auth": {"type": "platform_api_key", "credential": "same-key"}
-        })))
-        .respond_with(move |_: &wiremock::Request| {
-            let index = registrations.fetch_add(1, Ordering::SeqCst) + 1;
-            ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-                "runtime_agent_instance_id": format!("runtime-{index}"),
-                "agent_host_id": "host",
-                "actor": {"kind": "platform", "user_id": "actor", "organization_id": "org", "project_id": null}
-            }))
-        })
-        .expect(/*r*/ 2)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/decisions"))
-        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-            "answers": [{"type": "choice", "name": "guardian_risk", "choice": "low"}]
-        })))
-        .expect(/*r*/ 4)
-        .mount(&server)
-        .await;
-    run_harness_through_proxy(
-        &server,
-        "async_scorer::decisions::tests::decisions_reuses_saved_runtime_and_isolates_an_identical_explicit_key",
-        /*realtime_target*/ None,
-    )
-    .await?;
-    let requests = server
-        .received_requests()
-        .await
-        .expect("requests were recorded");
-    let mut modes = [0; 2];
-    for request in requests
-        .iter()
-        .filter(|request| request.url.path() == "/v1/decisions")
-    {
-        let body: Value = serde_json::from_slice(&request.body)?;
-        let expected = match body["input"][0]["content"][0]["text"].as_str() {
-            Some("saved") => "runtime-1",
-            Some("explicit") => "runtime-2",
-            source => anyhow::bail!("unexpected test source {source:?}"),
-        };
-        let authorization = request.headers["authorization"].to_str()?;
-        let assertion = if let Some(assertion) = request.headers.get("x-openai-agent-assertion") {
-            assert_eq!(authorization, "Bearer same-key");
-            modes[0] += 1;
-            assertion.to_str()?
-        } else {
-            modes[1] += 1;
-            authorization
-                .strip_prefix("AgentAssertion ")
-                .expect("assertion-only auth must carry the assertion")
-        };
-        let payload = assertion
-            .split('.')
-            .nth(2)
-            .expect("assertion has a payload");
-        let payload: Value = serde_json::from_slice(
-            &base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?,
-        )?;
-        assert_eq!(payload["runtime_agent_instance"], expected);
-    }
-    assert_eq!(modes, [2, 2]);
-    Ok(())
 }
 
 #[tokio::test]

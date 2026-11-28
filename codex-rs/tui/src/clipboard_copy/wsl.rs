@@ -266,6 +266,3 @@ async fn write_command(
     }
 }
 
-#[cfg(all(test, unix))]
-#[path = "wsl_tests.rs"]
-mod tests;

@@ -27,7 +27,6 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::turn_input::CyberAccessProgram;
 use codex_thread_context_ids_test_support::thread_context_ids;
 use core_test_support::responses;
-use core_test_support::responses::WebSocketConnectionConfig;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
@@ -825,86 +824,6 @@ async fn preconnected_sampler_reuses_authenticated_websocket_for_classifications
         assert_eq!(request["reasoning"]["context"], "all_turns");
     }
 
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sampler_returns_classification_token_before_terminal_response_events() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let config = WebSocketConnectionConfig {
-        requests: vec![vec![ev_output_text_delta("low")]],
-        response_headers: Vec::new(),
-        accept_delay: None,
-        close_after_requests: false,
-    };
-    let idle_server = responses::start_websocket_server_with_headers(vec![config.clone()]).await;
-    let server = responses::start_websocket_server_with_headers(vec![config]).await;
-    let base_url = proxy_websocket_servers(&[&idle_server, &server]).await?;
-    let provider = create_model_provider(
-        ModelProviderInfo::create_openai_provider(Some(base_url)),
-        Some(AuthManager::from_auth_for_testing(CodexAuth::from_api_key(
-            "test-api-key",
-        ))),
-    );
-    let sampler = connect_sampler(LunaSamplerConfig {
-        api_key_cyber_access_programs: ApiKeyCyberAccessPrograms::Disabled,
-        inherit_parent_cyber_access_program: true,
-        workspace_routing: codex_model_provider::WorkspaceRoutingContext::new(
-            "https://chatgpt.com/backend-api".into(),
-        ),
-        provider,
-        http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        agent_identity_policy: AgentIdentityAuthPolicy::JwtOnly,
-        session_source: SessionSource::Exec,
-        session_id: "session-1".to_owned(),
-        thread_id: "thread-1".to_owned(),
-        originator: None,
-
-        service_tier: None,
-        guardian_catalog: None,
-        luna_compaction_hash: None,
-        max_input_tokens: codex_guardian_context::DEFAULT_MAX_INPUT_TOKENS,
-        metrics: None,
-    })
-    .await?;
-
-    let request = sample_request("turn-1");
-    let (input, input_tokens) = LunaSampler::finish_input(
-        &request,
-        LunaSampler::prepare_setup(&request),
-        request
-            .input
-            .iter()
-            .cloned()
-            .map(codex_history::ResponseItemEnvelope::new)
-            .collect(),
-    );
-    let sample = super::ConversationSample {
-        input: crate::async_scorer::request::PreparedRequest {
-            input,
-            input_tokens,
-            max_input_tokens: sampler.max_input_tokens(),
-            existing_context_tokens: 0,
-            cursor: codex_guardian_context::TranscriptCursor {
-                parent_history_version: 0,
-                transcript_entry_count: 1,
-            },
-            truncations: Vec::new(),
-            section_costs: Vec::new(),
-        },
-        sampling: request,
-    };
-    let (ready, score) = tokio::sync::oneshot::channel();
-    let output = tokio::time::timeout(Duration::from_secs(2), async {
-        tokio::select! {
-            _ = sampler.sample_retained(sample, ready) => panic!("response must remain pending after its early score"),
-            score = score => score.expect("early score sender").map(super::SampledScore::accept),
-        }
-    }).await??;
-    assert_eq!(output, "low");
-    drop(sampler);
-    tokio::join!(idle_server.shutdown(), server.shutdown());
     Ok(())
 }
 

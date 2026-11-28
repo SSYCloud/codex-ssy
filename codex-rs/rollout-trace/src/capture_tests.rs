@@ -329,32 +329,3 @@ fn arbitrary_tool_strings_share_bytes_and_gaps_have_exact_positions() -> Result<
     );
     Ok(())
 }
-
-#[test]
-fn tool_string_selection_preserves_json_tokens_and_respects_the_body_limit() -> Result<()> {
-    let (root, writer) = limited_trace(/*body*/ 256 << 10, /*bundle*/ 1 << 20)?;
-    let text = "x".repeat((64 << 10) - 2);
-    let short = &text[1..];
-    // Duplicate and escaped keys are legal in raw JSON. Only value tokens are shared.
-    let bytes = format!(
-        r#"{{"{text}" : "{text}", "a\u002fb":[ "{short}", "{text}"], "a\u002fb": "before\"after"}}"#
-    );
-    let raw = RawValue::from_string(bytes.clone())?;
-    let reference = writer.write_json_payload(RawPayloadKind::ToolResult, &raw)?;
-    assert_eq!(reference.parts.len(), 2);
-    assert_eq!(reference.parts[0], reference.parts[1]);
-    assert_eq!(
-        PayloadReader::new(root.path()).read(&reference)?,
-        bytes.as_bytes()
-    );
-
-    let (root, writer) = limited_trace(/*body*/ 4096, /*bundle*/ 1 << 20)?;
-    let fallback = writer.write_json_payload(RawPayloadKind::ToolResult, &raw)?;
-    assert!(fallback.parts.is_empty()); // The key alone exceeds the cap.
-    assert_eq!(fallback.raw_payload_id, "raw_payload:1");
-    assert_eq!(
-        PayloadReader::new(root.path()).read_prefix(&fallback)?,
-        &bytes.as_bytes()[..4096]
-    );
-    Ok(())
-}

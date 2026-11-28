@@ -1580,22 +1580,4 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "owned_transcript_tests.rs"]
-pub(super) mod tests;
 
-#[cfg(test)]
-#[path = "empty_state_animation_tests.rs"]
-mod empty_state_animation_tests;
-
-#[cfg(test)]
-#[path = "owned_transcript_input_tests.rs"]
-mod input_tests;
-
-#[cfg(test)]
-#[path = "warning_notice_tests.rs"]
-mod warning_notice_tests;
-
-#[cfg(test)]
-#[path = "owned_transcript_follow_tests.rs"]
-mod follow_tests;

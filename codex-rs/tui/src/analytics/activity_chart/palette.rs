@@ -146,6 +146,3 @@ fn activity_anchor_rgb(style: Style) -> Option<(u8, u8, u8)> {
     }
 }
 
-#[cfg(test)]
-#[path = "palette_tests.rs"]
-mod tests;

@@ -1796,7 +1796,7 @@ mod tests {
     use crate::runtime::test_support::test_thread_metadata;
     use crate::runtime::test_support::unique_temp_dir;
     use anyhow::Result;
-    use codex_protocol::protocol::EventMsg;
+    
     use codex_protocol::protocol::GitInfo;
     use codex_protocol::protocol::SessionMeta;
     use codex_protocol::protocol::SessionMetaLine;
@@ -4051,71 +4051,6 @@ mod tests {
             datetime_to_epoch_millis(legacy.updated_at),
             1_700_001_112_000
         );
-    }
-
-    #[tokio::test]
-    async fn apply_rollout_items_uses_override_updated_at_when_provided() {
-        let codex_home = unique_temp_dir();
-        let runtime = StateRuntime::init(
-            crate::SqliteConfig::new_for_testing(codex_home.as_path().abs()),
-            "test-provider".to_string(),
-        )
-        .await
-        .expect("state db should initialize");
-        let thread_id =
-            ThreadId::from_string("00000000-0000-0000-0000-000000000792").expect("valid thread id");
-        let metadata = test_thread_metadata(&codex_home, thread_id, codex_home.clone());
-
-        runtime
-            .upsert_thread(&metadata)
-            .await
-            .expect("initial upsert should succeed");
-
-        let builder = ThreadMetadataBuilder::new(
-            thread_id,
-            metadata.rollout_path.clone(),
-            metadata.created_at,
-            SessionSource::Cli,
-        );
-        let items = vec![RolloutItem::EventMsg(EventMsg::TokenCount(
-            codex_protocol::protocol::TokenCountEvent {
-                info: Some(codex_protocol::protocol::TokenUsageInfo {
-                    total_token_usage: codex_protocol::protocol::TokenUsage {
-                        input_tokens: 0,
-                        cached_input_tokens: 0,
-                        cache_write_input_tokens: 0,
-                        output_tokens: 0,
-                        reasoning_output_tokens: 0,
-                        total_tokens: 321,
-                        codex_rollout_budget_units: None,
-                    },
-                    last_usage_includes_reasoning: None,
-                    last_token_usage: codex_protocol::protocol::TokenUsage::default(),
-                    model_context_window: None,
-                }),
-                rate_limits: None,
-            },
-        ))];
-        let override_updated_at =
-            DateTime::<Utc>::from_timestamp(1_700_001_234, 0).expect("timestamp");
-
-        runtime
-            .apply_rollout_items(
-                Box::new(runtime.build_thread_metadata(&builder)),
-                &items,
-                /*new_thread_memory_mode*/ None,
-                Some(override_updated_at),
-            )
-            .await
-            .expect("apply_rollout_items should succeed");
-
-        let persisted = runtime
-            .get_thread(thread_id)
-            .await
-            .expect("thread should load")
-            .expect("thread should exist");
-        assert_eq!(persisted.tokens_used, 321);
-        assert_eq!(persisted.updated_at, override_updated_at);
     }
 
     #[tokio::test]

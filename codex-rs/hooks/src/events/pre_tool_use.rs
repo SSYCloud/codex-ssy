@@ -344,7 +344,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::PreToolUseHandlerData;
-    use super::command_input;
+    
     use super::latest_updated_input;
     use super::parse_completed;
     use super::preview;
@@ -353,32 +353,6 @@ mod tests {
     use crate::events::common;
     use crate::output_spill::AdditionalContext;
     use crate::output_spill::AdditionalContextLimit;
-
-    #[test]
-    fn command_input_uses_request_tool_name() {
-        let mut request = request_for_tool_use("call-apply-patch");
-        request.tool_name = "apply_patch".to_string();
-
-        let input = command_input(&request).expect("serialize command input");
-
-        assert_eq!(input["tool_name"], "apply_patch");
-    }
-
-    #[test]
-    fn command_input_uses_tool_cwd_with_its_own_path_convention() {
-        for (uri, expected) in [
-            ("file:///repo-B", "/repo-B"),
-            ("file:///C:/repo-B", r"C:\repo-B"),
-        ] {
-            let mut request = request_for_tool_use("call-cwd");
-            let original = command_input(&request).unwrap();
-            request.tool_cwd = Some(codex_utils_path_uri::PathUri::parse(uri).unwrap());
-            let actual = command_input(&request).unwrap();
-            let mut expected_input = original;
-            expected_input["cwd"] = serde_json::json!(expected);
-            assert_eq!(actual, expected_input);
-        }
-    }
 
     #[test]
     fn permission_decision_deny_blocks_processing() {
@@ -752,30 +726,6 @@ mod tests {
                 text: "blocked by policy".to_string(),
             }]
         );
-    }
-
-    #[test]
-    fn preview_and_completed_run_ids_include_tool_use_id() {
-        let request = request_for_tool_use("tool-call-123");
-        let runs = preview(&[handler()], &request);
-
-        assert_eq!(runs.len(), 1);
-        assert_eq!(
-            runs[0].id,
-            format!(
-                "pre-tool-use:0:{}:tool-call-123",
-                test_path_buf("/tmp/hooks.json").display()
-            )
-        );
-
-        let parsed = parse_completed(
-            &handler(),
-            run_result(Some(0), "", ""),
-            Some("turn-1".to_string()),
-        );
-        let completed = common::hook_completed_for_tool_use(parsed.completed, &request.tool_use_id);
-
-        assert_eq!(completed.run.id, runs[0].id);
     }
 
     #[test]

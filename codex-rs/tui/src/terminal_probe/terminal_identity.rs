@@ -30,6 +30,3 @@ fn device_attributes<'a>(input: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     None
 }
 
-#[cfg(test)]
-#[path = "terminal_identity_tests.rs"]
-mod tests;

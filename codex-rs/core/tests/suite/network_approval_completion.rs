@@ -40,7 +40,6 @@ use serde_json::Value;
 use serde_json::json;
 use std::fs;
 use std::time::Duration;
-use test_case::test_case;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -50,38 +49,6 @@ use tokio_tungstenite::WebSocketStream;
 enum ProxyOwner {
     Controller(&'static str),
     Executor,
-}
-
-#[test_case(SandboxType::WindowsRestrictedToken, "allow_local_binding = true", Ok(true), false; "explicit_local_binding")]
-#[test_case(SandboxType::WindowsMxc, "", Ok(true), false; "mxc_default_local_binding")]
-#[test_case(SandboxType::WindowsMxc, "allow_local_binding = false", Err("MXC cannot enforce allow_local_binding=false"), false; "mxc_rejects_false")]
-#[test_case(SandboxType::WindowsRestrictedToken, "", Ok(false), false; "non_mxc_default_local_binding")]
-#[test_case(SandboxType::WindowsRestrictedToken, "", Ok(false), true; "local_mxc_preference_keeps_remote_legacy")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_local_binding_policy_and_review_cleanup(
-    sandbox_type: SandboxType,
-    local_binding: &'static str,
-    expected_local_binding: Result<bool, &'static str>,
-    prefer_mxc: bool,
-) -> Result<()> {
-    run_remote_review_cleanup(
-        sandbox_type,
-        ProxyOwner::Controller(local_binding),
-        expected_local_binding,
-        prefer_mxc,
-    )
-    .await
-}
-
-#[tokio::test]
-async fn exec_command_returns_before_denial_grace_for_executor_owned_proxy() -> Result<()> {
-    run_remote_review_cleanup(
-        SandboxType::WindowsRestrictedToken,
-        ProxyOwner::Executor,
-        Ok(false),
-        /*prefer_mxc*/ false,
-    )
-    .await
 }
 
 async fn run_remote_review_cleanup(

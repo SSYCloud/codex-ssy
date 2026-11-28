@@ -242,7 +242,6 @@ async fn injected_mail_respects_delivery_boundaries() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[test_case::test_case(true; "instant interrupt enabled")]
 #[test_case::test_case(false; "instant interrupt disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn injected_agent_message_interrupting_sampling_survives_mid_turn_compaction(

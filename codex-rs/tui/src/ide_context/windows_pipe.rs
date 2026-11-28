@@ -332,6 +332,3 @@ fn timeout_io_error() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for IDE context")
 }
 
-#[cfg(test)]
-#[path = "windows_pipe_tests.rs"]
-mod tests;

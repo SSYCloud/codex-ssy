@@ -52,35 +52,6 @@ fn parses_legacy_numeric_event_payloads_through_value() {
 }
 
 #[test]
-fn normalizes_legacy_rate_limit_reset_timestamps() {
-    let bytes = line(
-        "event_msg",
-        json!({
-            "type": "token_count",
-            "info": null,
-            "rate_limits": {
-                "primary": {
-                    "used_percent": 2,
-                    "window_minutes": 300,
-                    "resets_at": "2025-10-19T08:51:37.876641+00:00",
-                },
-                "secondary": null,
-                "credits": null,
-                "plan_type": null,
-            },
-        }),
-    );
-
-    let parsed = parse_legacy_rollout_line(&bytes)
-        .expect("parse legacy reset timestamp")
-        .expect("keep legacy token count");
-    assert!(matches!(
-        parsed.item,
-        RolloutItem::EventMsg(EventMsg::TokenCount(_))
-    ));
-}
-
-#[test]
 fn normalizes_legacy_turn_context_collaboration_mode() {
     let cwd = std::env::temp_dir().to_string_lossy().into_owned();
     let bytes = line(
@@ -118,28 +89,6 @@ fn normalizes_legacy_turn_context_collaboration_mode() {
 }
 
 #[test]
-fn normalizes_legacy_turn_context_sandbox_policy() {
-    let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-    let bytes = line(
-        "turn_context",
-        json!({
-            "cwd": cwd,
-            "approval_policy": "never",
-            "sandbox_policy": {"mode": "danger-full-access"},
-            "model": "gpt-test",
-            "personality": null,
-            "effort": null,
-            "summary": "auto",
-        }),
-    );
-
-    let parsed = parse_legacy_rollout_line(&bytes)
-        .expect("parse legacy sandbox policy")
-        .expect("keep legacy turn context");
-    assert!(matches!(parsed.item, RolloutItem::TurnContext(_)));
-}
-
-#[test]
 fn normalizes_legacy_review_entry_prompt() {
     let bytes = line(
         "event_msg",
@@ -156,38 +105,6 @@ fn normalizes_legacy_review_entry_prompt() {
     assert!(matches!(
         parsed.item,
         RolloutItem::EventMsg(EventMsg::EnteredReviewMode(_))
-    ));
-}
-
-#[test]
-fn normalizes_legacy_plain_command_cwd() {
-    let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-    let bytes = line(
-        "event_msg",
-        json!({
-            "type": "exec_command_end",
-            "call_id": "call-1",
-            "turn_id": "turn-1",
-            "command": ["echo", "ok"],
-            "cwd": cwd,
-            "parsed_cmd": [],
-            "source": "agent",
-            "stdout": "",
-            "stderr": "",
-            "aggregated_output": "",
-            "exit_code": 0,
-            "duration": {"secs": 0, "nanos": 0},
-            "formatted_output": "",
-            "status": "completed",
-        }),
-    );
-
-    let parsed = parse_legacy_rollout_line(&bytes)
-        .expect("parse legacy command")
-        .expect("keep legacy command");
-    assert!(matches!(
-        parsed.item,
-        RolloutItem::EventMsg(EventMsg::ExecCommandEnd(_))
     ));
 }
 

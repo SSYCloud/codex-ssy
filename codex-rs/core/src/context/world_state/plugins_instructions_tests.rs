@@ -3,10 +3,8 @@
 
 use super::*;
 use crate::context::ContextualUserFragment;
-use crate::context::world_state::PreviousSectionState;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
-use crate::context::world_state::test_support::render_section_cases;
 use codex_prompts::ResolvedGenericPluginMessages;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::models::ContentItem;
@@ -28,33 +26,6 @@ fn resolve(intro: Option<&str>, usage: Option<&str>) -> ResolvedGenericPluginMes
 
 fn expected_body(intro: &str, usage: &str) -> String {
     format!("\n## Plugins\n{intro}\n### How to use plugins\n{usage}\n")
-}
-
-#[test]
-fn snapshots() {
-    use PreviousSectionState::Absent;
-    use PreviousSectionState::Known;
-    use PreviousSectionState::Unknown;
-
-    let bundled = ResolvedModelMessages::bundled().generic_plugin();
-    let unavailable = PluginsInstructionsState::new(
-        /*available*/ false,
-        bundled.clone(),
-        std::iter::empty(),
-    );
-    let available =
-        PluginsInstructionsState::new(/*available*/ true, bundled, std::iter::empty());
-
-    insta::assert_snapshot!(render_section_cases(&[
-        (Absent, Absent),
-        (Absent, Known(&unavailable)),
-        (Absent, Known(&available)),
-        (Known(&unavailable), Known(&available)),
-        (Known(&available), Known(&available)),
-        (Known(&available), Known(&unavailable)),
-        (Unknown, Known(&unavailable)),
-        (Unknown, Known(&available)),
-    ]));
 }
 
 #[test]

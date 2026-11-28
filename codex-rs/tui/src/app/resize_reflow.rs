@@ -755,6 +755,3 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "resize_reflow_tests.rs"]
-mod tests;

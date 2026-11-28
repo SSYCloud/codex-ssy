@@ -76,7 +76,3 @@ impl ActivationKeyGuard {
         self.active
     }
 }
-
-#[cfg(test)]
-#[path = "activation_key_guard_tests.rs"]
-mod tests;

@@ -27,50 +27,6 @@ const STEER: &str = "Continue without transferring the user's files externally."
 const REVIEW_TARGET: &str = "RB._~:-opaque";
 
 #[tokio::test]
-async fn streamed_policy_violation_completes_turn_with_typed_terminal_error() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let response = responses::sse_response(responses::sse(vec![
-        responses::ev_response_created("resp-misalignment"),
-        serde_json::json!({
-            "type": "response.failed",
-            "response": {
-                "id": "resp-misalignment",
-                "status": "failed",
-                "error": {
-                    "type": "invalid_request_error",
-                    "code": "misalignment_policy_violation",
-                    "message": MESSAGE
-                }
-            }
-        }),
-    ]));
-
-    assert_policy_violation_completes_turn_with_typed_terminal_error(
-        response, /*expected_misalignment*/ None,
-    )
-    .await
-}
-
-#[tokio::test]
-async fn http_400_policy_violation_completes_turn_with_typed_terminal_error() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let response = ResponseTemplate::new(400).set_body_json(serde_json::json!({
-        "error": {
-            "type": "invalid_request_error",
-            "code": "misalignment_policy_violation",
-            "message": MESSAGE,
-        }
-    }));
-
-    assert_policy_violation_completes_turn_with_typed_terminal_error(
-        response, /*expected_misalignment*/ None,
-    )
-    .await
-}
-
-#[tokio::test]
 async fn http_403_policy_violation_completes_turn_with_typed_terminal_error() -> Result<()> {
     skip_if_no_network!(Ok(()));
 

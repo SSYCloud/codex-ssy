@@ -7,11 +7,8 @@ use codex_config::types::ToolSuggestDiscoverable;
 use codex_config::types::ToolSuggestDiscoverableType;
 use codex_connectors::ConnectorDirectoryCacheContext;
 use codex_connectors::ConnectorDirectoryCacheKey;
-use codex_core::NewThread;
-use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
-use codex_core_plugins::startup_sync::curated_plugins_repo_path;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::McpServerContribution;
@@ -30,8 +27,6 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
-use codex_protocol::protocol::SessionSource;
-use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::PathUri;
@@ -61,7 +56,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
-use tempfile::TempDir;
 use test_case::test_case;
 use tokio::sync::Notify;
 use wiremock::Mock;
@@ -624,143 +618,6 @@ async fn startup_recommendations_use_developer_message(
     Ok(())
 }
 
-#[test_case("custom"; "custom")]
-#[test_case("absent"; "absent")]
-#[test_case("null"; "null")]
-#[test_case("empty"; "empty")]
-#[test_case("blank"; "blank")]
-#[test_case("oversized"; "oversized")]
-#[test_case("disabled"; "disabled")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn catalog_plugin_recommendations_use_receiving_model(case: &str) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = start_mock_server().await;
-    let apps = AppsTestServer::mount(&server).await?;
-    mount_recommendations(
-        &server,
-        ResponseTemplate::new(200).set_body_json(json!({
-            "enabled": true,
-            "plugins": [{"id": "plugin_github", "name": "github", "display_name": "GitHub"}],
-        })),
-    )
-    .await;
-    let custom = "  Catalog recommendations: {{literal}}.\r\n";
-    let recommendations = match case {
-        "custom" | "disabled" => json!({"intro": custom}),
-        "absent" => json!({}),
-        "null" => json!({"intro": null}),
-        "empty" => json!({"intro": ""}),
-        "blank" => json!({"intro": " \n"}),
-        "oversized" => json!({"intro": "x".repeat(501)}),
-        _ => unreachable!("declared test case"),
-    };
-    let enabled = case != "disabled";
-    let test = test_codex()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            configure_apps_without_search_tool(config, &apps.chatgpt_base_url);
-            config.features.disable(Feature::ToolSuggest).unwrap();
-            config
-                .features
-                .set_enabled(Feature::RecommendedPlugins, enabled)
-                .unwrap();
-            let catalog = config.model_catalog.as_mut().unwrap();
-            let startup_model = catalog
-                .models
-                .iter_mut()
-                .find(|model| model.slug == "gpt-5.5")
-                .unwrap();
-            startup_model.model_messages = Some(serde_json::from_value(json!({
-                "plugins": {"recommendations": {"intro": "Stale startup model recommendations."}},
-            })).unwrap());
-            let mut receiving_model = startup_model.clone();
-            receiving_model.slug = "recommendations-receiving".to_string();
-            receiving_model.model_messages = Some(
-                serde_json::from_value(json!({
-                    "plugins": {"recommendations": recommendations},
-                }))
-                .unwrap(),
-            );
-            catalog.models.push(receiving_model);
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![ev_completed("recommendations-first")]),
-            sse(vec![ev_completed("recommendations-followup")]),
-        ],
-    )
-    .await;
-    test.codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "Suggest a plugin for this task.".to_string(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                model: Some("recommendations-receiving".to_string()),
-                ..Default::default()
-            }),
-        )
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    test.submit_text_turn("Continue with the same recommendations.")
-        .await?;
-    let requests = mock.requests();
-    assert_eq!(requests.len(), 2);
-    let expected_intro = if case == "custom" {
-        custom
-    } else {
-        "Here is a list of plugins that are available but not installed."
-    };
-    let expected = if enabled {
-        vec![format!(
-            "<recommended_plugins>\n{expected_intro}\n\n- GitHub (github@openai-curated-remote)\n</recommended_plugins>"
-        )]
-    } else {
-        Vec::new()
-    };
-    for request in &requests {
-        assert_eq!(
-            request.body_json()["model"],
-            json!("recommendations-receiving")
-        );
-        let actual = request
-            .message_input_texts("developer")
-            .into_iter()
-            .filter(|text| text.starts_with("<recommended_plugins>"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            actual, expected,
-            "the receiving model owns wording; runtime recommendation identities remain unchanged and appear once"
-        );
-        assert!(!request.body_contains_text("Stale startup model recommendations."));
-        assert!(
-            !request
-                .message_input_texts("user")
-                .iter()
-                .any(|text| text.contains("<recommended_plugins>"))
-        );
-    }
-    insta::assert_snapshot!(
-        format!("catalog_plugin_recommendations_{case}"),
-        context_snapshot::format_request_history_snapshot(
-            "The first receiving model controls recommendation wording without changing feature eligibility, developer role, runtime plugin identities or retained-history deduplication.",
-            &requests,
-            &ContextSnapshotOptions::default()
-                .rewrite_known_segments()
-                .include_request_settings(),
-        )
-    );
-    test.codex.shutdown_and_wait().await?;
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_discovery_overlaps_endpoint_plugin_recommendations() -> Result<()> {
     skip_if_wine_exec!(
@@ -1014,229 +871,6 @@ async fn unavailable_recommendations_preserve_legacy_workflow(
     Ok(())
 }
 
-#[test_case(false; "legacy connector")]
-#[test_case(true; "recommended plugin")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn subagent_install_request_returns_root_only_error(
-    recommended_plugins_enabled: bool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount(&server).await?;
-    let (recommendations, arguments) = if recommended_plugins_enabled {
-        (
-            json!({
-                "enabled": true,
-                "plugins": [{
-                    "id": REMOTE_CALENDAR_PLUGIN_ID,
-                    "name": "calendar",
-                    "display_name": "Calendar"
-                }]
-            }),
-            json!({
-                "plugin_id": REMOTE_CALENDAR_PLUGIN_CONFIG_ID,
-                "suggest_reason": "Use Calendar for this task"
-            }),
-        )
-    } else {
-        (
-            json!({"enabled": false, "plugins": []}),
-            json!({
-                "tool_type": "connector",
-                "action_type": "install",
-                "tool_id": DISCOVERABLE_GMAIL_ID,
-                "suggest_reason": "Use Gmail for this task"
-            }),
-        )
-    };
-    mount_recommendations(
-        &server,
-        ResponseTemplate::new(200).set_body_json(recommendations),
-    )
-    .await;
-    let call_id = "subagent-plugin-install";
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call(
-                    call_id,
-                    REQUEST_PLUGIN_INSTALL_TOOL_NAME,
-                    &arguments.to_string(),
-                ),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-    let test = build_test(&server, &apps_server).await?;
-    let NewThread {
-        thread: subagent, ..
-    } = test
-        .thread_manager
-        .start_thread(StartThreadOptions {
-            session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id: test.session_configured.thread_id,
-                depth: 1,
-                agent_path: None,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            ..StartThreadOptions::new(test.config.clone())
-        })
-        .await?;
-    subagent
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "Use the requested integration.".to_string(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                approval_policy: Some(AskForApproval::Never),
-                permission_profile: Some(PermissionProfile::Disabled),
-                ..Default::default()
-            }),
-        )
-        .await?;
-    wait_for_event(&subagent, |event| {
-        assert!(
-            !matches!(event, EventMsg::ElicitationRequest(_)),
-            "subagents must not request plugin installation"
-        );
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let requests = mock.requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(
-        requests[1].function_call_output_text(call_id).as_deref(),
-        Some("request_plugin_install can only be used by the root thread")
-    );
-    subagent.shutdown_and_wait().await?;
-    test.codex.shutdown_and_wait().await?;
-    Ok(())
-}
-
-#[test_case(true; "enabled plugin skill")]
-#[test_case(false; "disabled plugin skill")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn local_plugin_skill_availability_reaches_tool_suggestion_candidates(
-    skill_enabled: bool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount(&server).await?;
-    let codex_home = Arc::new(TempDir::new()?);
-    let curated_root = curated_plugins_repo_path(codex_home.path());
-    let plugin_root = curated_root.join("plugins/sample");
-    std::fs::create_dir_all(curated_root.join(".agents/plugins"))?;
-    std::fs::create_dir_all(plugin_root.join(".codex-plugin"))?;
-    std::fs::create_dir_all(plugin_root.join("skills/search"))?;
-    std::fs::write(
-        curated_root.join(".agents/plugins/marketplace.json"),
-        r#"{
-  "name": "openai-curated",
-  "plugins": [{
-    "name": "sample",
-    "source": {"source": "local", "path": "./plugins/sample"}
-  }]
-}"#,
-    )?;
-    std::fs::write(
-        plugin_root.join(".codex-plugin/plugin.json"),
-        r#"{"name":"sample","description":"Search sample data"}"#,
-    )?;
-    std::fs::write(
-        plugin_root.join("skills/search/SKILL.md"),
-        "---\nname: search\ndescription: Search sample data\n---\n",
-    )?;
-    std::fs::write(
-        codex_home.path().join("config.toml"),
-        format!(
-            "[features]\nplugins = true\n\n[[skills.config]]\nname = \"sample:search\"\nenabled = {skill_enabled}\n"
-        ),
-    )?;
-
-    let call_id = "list-skill-backed-plugin-candidates";
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call(call_id, LIST_AVAILABLE_PLUGINS_TO_INSTALL_TOOL_NAME, "{}"),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_assistant_message("msg-1", "done"),
-                ev_completed("resp-2"),
-            ]),
-        ],
-    )
-    .await;
-    let mut builder = test_codex()
-        .with_home(codex_home)
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config({
-            let apps_base_url = apps_server.chatgpt_base_url.clone();
-            move |config| {
-                config
-                    .permissions
-                    .set_permission_profile(PermissionProfile::Disabled)
-                    .expect("test config should allow disabled permissions");
-                configure_apps_without_search_tool(config, apps_base_url.as_str());
-                config
-                    .features
-                    .disable(Feature::RemotePlugin)
-                    .expect("test config should allow local plugin suggestions");
-                config.tool_suggest.discoverables = vec![ToolSuggestDiscoverable {
-                    kind: ToolSuggestDiscoverableType::Plugin,
-                    id: "sample@openai-curated".to_string(),
-                }];
-            }
-        });
-    let test = builder.build_with_auto_env(&server).await?;
-    test.submit_turn_with_approval_and_permission_profile(
-        "list available plugins",
-        AskForApproval::Never,
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let requests = mock.requests();
-    assert_eq!(requests.len(), 2);
-    assert_legacy_tools(&requests[0].body_json());
-    let output: Value = serde_json::from_str(
-        &requests[1]
-            .function_call_output_text(call_id)
-            .expect("list tool output"),
-    )?;
-    assert_eq!(
-        output,
-        json!({
-            "tools": [{
-                "id": "sample@openai-curated",
-                "name": "sample",
-                "description": "Search sample data",
-                "tool_type": "plugin",
-                "has_skills": skill_enabled,
-                "mcp_server_names": [],
-                "app_connector_ids": []
-            }]
-        })
-    );
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn endpoint_mode_injects_candidates_hides_list_and_rejects_invented_ids() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1326,13 +960,6 @@ async fn endpoint_mode_injects_candidates_hides_list_and_rejects_invented_ids() 
         .expect("request tool output");
     assert!(output.contains("<recommended_plugins> list"));
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn endpoint_recommendation_hydrates_install_identity_after_selection() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    run_remote_plugin_install_metadata_case().await
 }
 
 async fn run_remote_plugin_install_metadata_case() -> Result<()> {

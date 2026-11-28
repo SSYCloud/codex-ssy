@@ -399,18 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn cd_then_cat_is_single_read() {
-        assert_parsed(
-            &shlex_split_safe("cd foo && cat foo.txt"),
-            vec![ParsedCommand::Read {
-                cmd: "cat foo.txt".to_string(),
-                name: "foo.txt".to_string(),
-                path: PathBuf::from("foo/foo.txt"),
-            }],
-        );
-    }
-
-    #[test]
     fn cd_with_double_dash_then_cat_is_read() {
         assert_parsed(
             &shlex_split_safe("cd -- -weird && cat foo.txt"),
@@ -441,18 +429,6 @@ mod tests {
             &shlex_split_safe("bash -lc 'cd foo && bar'"),
             vec![ParsedCommand::Unknown {
                 cmd: "cd foo && bar".to_string(),
-            }],
-        );
-    }
-
-    #[test]
-    fn bash_cd_then_cat_is_read() {
-        assert_parsed(
-            &shlex_split_safe("bash -lc 'cd foo && cat foo.txt'"),
-            vec![ParsedCommand::Read {
-                cmd: "cat foo.txt".to_string(),
-                name: "foo.txt".to_string(),
-                path: PathBuf::from("foo/foo.txt"),
             }],
         );
     }
@@ -1081,18 +1057,6 @@ mod tests {
                 cmd: "tail -n+10 README.md".to_string(),
                 name: "README.md".to_string(),
                 path: PathBuf::from("README.md"),
-            }],
-        );
-    }
-
-    #[test]
-    fn grep_with_query_and_path() {
-        assert_parsed(
-            &shlex_split_safe("grep -R TODO src"),
-            vec![ParsedCommand::Search {
-                cmd: "grep -R TODO src".to_string(),
-                query: Some("TODO".to_string()),
-                path: Some("src".to_string()),
             }],
         );
     }

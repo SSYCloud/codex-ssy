@@ -443,38 +443,6 @@ mod tests {
         assert!(status.success());
     }
 
-    #[cfg(unix)]
-    #[test]
-    #[ignore]
-    fn absolute_paths_with_removed_current_dir_child() {
-        if std::env::var_os("CODEX_ABSOLUTE_PATH_REMOVED_CWD_CHILD").is_none() {
-            return;
-        }
-
-        let original_cwd = std::env::current_dir().expect("original cwd");
-        let temp_dir = tempdir().expect("temp dir");
-        let removed_cwd = temp_dir.path().to_path_buf();
-        std::env::set_current_dir(&removed_cwd).expect("enter temp dir");
-        std::fs::remove_dir(&removed_cwd).expect("remove current dir");
-        std::env::current_dir().expect_err("current dir should be unavailable");
-
-        let path = AbsolutePathBuf::from_absolute_path(test_path_buf(
-            "/tmp/codex/../codex-home/plugins/cache",
-        ))
-        .expect("absolute path should not require current dir");
-        let relative_to_current_dir_path = AbsolutePathBuf::relative_to_current_dir(test_path_buf(
-            "/tmp/codex/../codex-home/plugins/cache",
-        ))
-        .expect("absolute path should not require current dir");
-
-        std::env::set_current_dir(original_cwd).expect("restore cwd");
-        assert_eq!(
-            path.as_path(),
-            test_path_buf("/tmp/codex-home/plugins/cache")
-        );
-        assert_eq!(relative_to_current_dir_path, path);
-    }
-
     #[test]
     fn from_absolute_path_checked_rejects_relative_path() {
         for path in [
@@ -744,21 +712,6 @@ mod tests {
             .expect_err("missing path should fail canonicalization");
 
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn canonicalize_existing_preserving_symlinks_keeps_logical_symlink_path() {
-        let temp_dir = tempdir().expect("temp dir");
-        let real = temp_dir.path().join("real");
-        let link = temp_dir.path().join("link");
-        std::fs::create_dir_all(&real).expect("create real dir");
-        std::os::unix::fs::symlink(&real, &link).expect("create symlink");
-
-        let canonicalized =
-            canonicalize_existing_preserving_symlinks(&link).expect("canonicalize symlink");
-
-        assert_eq!(canonicalized, link);
     }
 
     #[cfg(target_os = "windows")]

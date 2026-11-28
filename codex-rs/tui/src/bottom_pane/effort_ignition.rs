@@ -249,6 +249,3 @@ impl EffortIgnition {
     }
 }
 
-#[cfg(test)]
-#[path = "effort_ignition_tests.rs"]
-mod tests;

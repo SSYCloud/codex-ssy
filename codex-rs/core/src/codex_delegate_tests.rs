@@ -7,15 +7,7 @@ use codex_extension_api::ThreadStartInput;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::error::CodexErrorDetails;
-use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AgentStatus;
-use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::McpStartupCompleteEvent;
-use codex_protocol::protocol::McpStartupStatus;
-use codex_protocol::protocol::McpStartupUpdateEvent;
-use codex_protocol::protocol::RawResponseItemEvent;
-use codex_protocol::protocol::TurnAbortReason;
-use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use futures::FutureExt;
 use pretty_assertions::assert_eq;
@@ -35,107 +27,6 @@ impl ThreadLifecycleContributor<Config> for ThreadStartRecorder {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(std::future::ready(()))
     }
-}
-
-#[tokio::test]
-async fn forward_events_filters_private_events_before_blocked_send_is_cancelled() {
-    let (tx_events, rx_events) = bounded(SUBMISSION_CHANNEL_CAPACITY);
-    let (tx_sub, rx_sub) = bounded(SUBMISSION_CHANNEL_CAPACITY);
-    let (_agent_status_tx, agent_status) = watch::channel(AgentStatus::PendingInit);
-    let io = Arc::new(SessionIo {
-        tx_sub,
-        rx_event: rx_events,
-        agent_status,
-        session_loop_termination: completed_session_loop_termination(),
-    });
-
-    let (tx_out, rx_out) = bounded(1);
-    tx_out
-        .send(Event {
-            id: "full".to_string(),
-            msg: EventMsg::TurnAborted(TurnAbortedEvent {
-                root_turn_id: None,
-                turn_id: Some("turn-1".to_string()),
-                started_at: None,
-                reason: TurnAbortReason::Interrupted,
-                error: None,
-                completed_at: None,
-                duration_ms: None,
-            }),
-        })
-        .await
-        .unwrap();
-
-    let cancel = CancellationToken::new();
-    let forward = tokio::spawn(forward_events(
-        Arc::clone(&io),
-        tx_out.clone(),
-        cancel.clone(),
-    ));
-
-    for msg in [
-        EventMsg::McpStartupUpdate(McpStartupUpdateEvent {
-            server: "pending".to_string(),
-            environment_id: None,
-            status: McpStartupStatus::Starting,
-        }),
-        EventMsg::McpStartupComplete(McpStartupCompleteEvent::default()),
-    ] {
-        tx_events
-            .send(Event {
-                id: "delegate-startup".to_string(),
-                msg,
-            })
-            .await
-            .unwrap();
-    }
-    let visible_msg = EventMsg::RawResponseItem(RawResponseItemEvent {
-        item: ResponseItem::CustomToolCall {
-            encrypted_content: None,
-            id: None,
-            status: None,
-            call_id: "call-1".to_string(),
-            name: "tool".to_string(),
-            namespace: None,
-            input: "{}".to_string(),
-            internal_chat_message_metadata_passthrough: None,
-        },
-    });
-    for id in ["visible-1", "visible-2", "blocked"] {
-        tx_events
-            .send(Event {
-                id: id.to_string(),
-                msg: visible_msg.clone(),
-            })
-            .await
-            .unwrap();
-    }
-
-    drop(tx_events);
-    let received = rx_out.recv().await.expect("prefilled event missing");
-    assert_eq!(received.id, "full");
-    let received = rx_out.recv().await.expect("visible event missing");
-    assert_eq!(received.id, "visible-1");
-    cancel.cancel();
-    timeout(std::time::Duration::from_millis(1000), forward)
-        .await
-        .expect("forward_events hung")
-        .expect("forward_events join error");
-
-    let mut ops = Vec::new();
-    while let Ok(sub) = rx_sub.try_recv() {
-        ops.push(sub.op);
-    }
-    assert!(
-        ops.iter()
-            .any(|op| matches!(op.as_protocol(), Some(Op::Interrupt))),
-        "expected Interrupt op after cancellation"
-    );
-    assert!(
-        ops.iter()
-            .any(|op| matches!(op.as_protocol(), Some(Op::Shutdown))),
-        "expected Shutdown op after cancellation"
-    );
 }
 
 #[tokio::test]

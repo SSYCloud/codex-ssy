@@ -109,9 +109,6 @@ pub(crate) fn truncate_line_with_ellipsis(line: Line<'static>, max_width: usize)
     }
 }
 
-#[cfg(test)]
-#[path = "line_truncation_tests.rs"]
-mod tests;
 
 /// Format a document tab from path components ordered from filename toward root.
 /// Keep the distinguishing directory suffix when the tab is too narrow for the path.

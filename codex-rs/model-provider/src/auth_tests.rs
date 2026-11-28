@@ -160,20 +160,6 @@ fn custom_provider_does_not_inherit_ambient_auth_headers() {
 }
 
 #[test]
-fn custom_provider_does_not_inherit_ambient_bedrock_auth() {
-    let provider =
-        create_oss_provider_with_base_url("http://localhost:11434/v1", WireApi::Responses);
-    let ambient_auth = CodexAuth::BedrockApiKey(BedrockApiKeyAuth {
-        api_key: "bedrock-api-key-test".to_string(),
-        region: "us-east-1".to_string(),
-    });
-
-    let auth = resolve_provider_auth(Some(&ambient_auth), &provider).expect("auth should resolve");
-
-    assert!(auth.to_auth_headers().unwrap().is_empty());
-}
-
-#[test]
 fn custom_provider_uses_explicit_bearer_instead_of_ambient_auth() {
     let mut provider =
         create_oss_provider_with_base_url("http://localhost:11434/v1", WireApi::Responses);

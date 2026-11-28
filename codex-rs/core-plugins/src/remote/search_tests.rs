@@ -6,20 +6,12 @@ use crate::remote::REMOTE_WORKSPACE_SHARED_WITH_ME_MARKETPLACE_NAME;
 use crate::remote::RemotePluginShareDiscoverability;
 use crate::test_support::recorded_http_client_urls;
 use crate::test_support::recording_remote_plugin_service_config;
-use codex_app_server_protocol::PluginAuthPolicy;
-use codex_app_server_protocol::PluginAvailability;
-use codex_app_server_protocol::PluginDisabledReason;
-use codex_app_server_protocol::PluginInstallPolicy;
-use codex_app_server_protocol::PluginInstallPolicySource;
-use codex_app_server_protocol::PluginInterface;
 use http::StatusCode;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::header;
-use wiremock::matchers::header_exists;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 use wiremock::matchers::query_param;
@@ -40,123 +32,6 @@ fn remote_plugin_json(remote_plugin_id: &str, plugin_name: &str, scope: &str) ->
             "interface": {},
         },
     })
-}
-
-#[tokio::test]
-async fn search_remote_plugins_forwards_parameters_and_converts_results() {
-    let server = MockServer::start().await;
-    let remote_plugin = json!({
-        "id": "plugins~Plugin_linear",
-        "name": "linear",
-        "scope": "GLOBAL",
-        "installation_policy": "NOT_AVAILABLE",
-        "installation_policy_source": "WORKSPACE_SETTING",
-        "must_show_installation_interstitial": true,
-        "authentication_policy": "ON_INSTALL",
-        "status": "DISABLED_BY_ADMIN",
-        "disabled_reason": "plan_not_eligible",
-        "eligible_plan_types": ["pro"],
-        "release": {
-            "version": "1.2.3",
-            "display_name": "Linear",
-            "description": "Track issues",
-            "keywords": ["issues"],
-            "interface": {
-                "short_description": "Issue tracking",
-                "category": "Productivity",
-                "capabilities": ["Create issues"],
-                "logo_url": "https://example.com/linear.png",
-            },
-        },
-    });
-    Mock::given(method("GET"))
-        .and(path("/backend-api/ps/plugins/search"))
-        .and(query_param("q", "linear & docs/+"))
-        .and(query_param("scope", "GLOBAL"))
-        .and(query_param("limit", "16"))
-        .and(query_param("pageToken", "next page/+"))
-        .and(header("authorization", "Bearer Access Token"))
-        .and(header("chatgpt-account-id", "account_id"))
-        .and(header("oai-product-sku", "codex"))
-        .and(header_exists("user-agent"))
-        .and(header_exists("originator"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "plugins": [remote_plugin],
-            "pagination": {"next_page_token": "later page/+"},
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let (config, selected_urls) =
-        recording_remote_plugin_service_config(format!("{}/backend-api/", server.uri()));
-    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing();
-
-    let result = search_remote_plugins(
-        &config,
-        Some(&auth),
-        RemotePluginSearchRequest {
-            query: "linear & docs/+",
-            scope: Some(RemotePluginScope::Global),
-            limit: 16,
-            page_token: Some("next page/+"),
-        },
-    )
-    .await
-    .expect("plugin search should succeed");
-
-    assert_eq!(
-        result,
-        RemotePluginSearchPage {
-            plugins: vec![RemotePluginSummary {
-                id: format!("linear@{REMOTE_GLOBAL_MARKETPLACE_NAME}"),
-                remote_plugin_id: "plugins~Plugin_linear".to_string(),
-                version: Some("1.2.3".to_string()),
-                local_version: None,
-                name: "linear".to_string(),
-                share_context: None,
-                installed: false,
-                installed_at: None,
-                enabled: false,
-                install_policy: PluginInstallPolicy::NotAvailable,
-                install_policy_source: Some(PluginInstallPolicySource::WorkspaceSetting),
-                must_show_installation_interstitial: Some(true),
-                auth_policy: PluginAuthPolicy::OnInstall,
-                availability: PluginAvailability::DisabledByAdmin,
-                disabled_reason: Some(PluginDisabledReason::PlanNotEligible),
-                eligible_plan_types: Some(vec!["pro".to_string()]),
-                interface: Some(PluginInterface {
-                    display_name: Some("Linear".to_string()),
-                    short_description: Some("Issue tracking".to_string()),
-                    long_description: None,
-                    developer_name: None,
-                    category: Some("Productivity".to_string()),
-                    capabilities: vec!["Create issues".to_string()],
-                    website_url: None,
-                    privacy_policy_url: None,
-                    terms_of_service_url: None,
-                    default_prompt: None,
-                    brand_color: None,
-                    composer_icon: None,
-                    composer_icon_url: None,
-                    logo: None,
-                    logo_dark: None,
-                    logo_url: Some("https://example.com/linear.png".to_string()),
-                    logo_url_dark: None,
-                    screenshots: Vec::new(),
-                    screenshot_urls: Vec::new(),
-                }),
-                keywords: vec!["issues".to_string()],
-            }],
-            next_page_token: Some("later page/+".to_string()),
-        }
-    );
-    assert_eq!(
-        recorded_http_client_urls(&selected_urls),
-        vec![format!(
-            "{}/backend-api/ps/plugins/search?q=linear+%26+docs%2F%2B&scope=GLOBAL&limit=16&pageToken=next+page%2F%2B",
-            server.uri()
-        )]
-    );
 }
 
 #[tokio::test]

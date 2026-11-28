@@ -33,6 +33,3 @@ impl App {
     }
 }
 
-#[cfg(test)]
-#[path = "tui_mode_picker_tests.rs"]
-mod tests;

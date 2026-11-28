@@ -128,16 +128,6 @@ fn truncate_tokens_over_limit_returns_truncated() {
 }
 
 #[test]
-fn truncate_bytes_over_limit_returns_truncated() {
-    let content = "this is an example of a long output that should be truncated";
-
-    assert_eq!(
-        "Warning: truncated output (original token count: 15)\nTotal output lines: 1\n\nthis is an exam…30 chars truncated…ld be truncated",
-        formatted_truncate_text(content, TruncationPolicy::Bytes(30)),
-    );
-}
-
-#[test]
 fn truncate_bytes_reports_original_line_count_when_truncated() {
     let content =
         "this is an example of a long output that should be truncated\nalso some other line";

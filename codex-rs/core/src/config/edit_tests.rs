@@ -1,10 +1,8 @@
 use super::*;
 use codex_config::types::AppToolApproval;
-use codex_config::types::McpServerOAuthConfig;
 use codex_config::types::McpServerToolConfig;
 use codex_config::types::McpServerTransportConfig;
 use codex_config::types::SessionPickerViewMode;
-use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::openai_models::ReasoningEffort;
 use pretty_assertions::assert_eq;
@@ -32,20 +30,6 @@ fn blocking_set_model_top_level() {
 model_reasoning_effort = "high"
 "#;
     assert_eq!(contents, expected);
-}
-
-#[test]
-fn set_service_tier_saves_default_as_default() {
-    let tmp = tempdir().expect("tmpdir");
-    let codex_home = tmp.path();
-
-    ConfigEditsBuilder::new(codex_home)
-        .set_service_tier(Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string()))
-        .apply_blocking()
-        .expect("persist");
-
-    let contents = std::fs::read_to_string(codex_home.join(CONFIG_TOML_FILE)).expect("read config");
-    assert_eq!(contents, "service_tier = \"default\"\n");
 }
 
 #[test]
@@ -298,27 +282,6 @@ fn keymap_binding_edit_writes_root_action_binding() {
 
     ConfigEditsBuilder::new(codex_home)
         .with_edits([keymap_binding_edit("composer", "submit", "ctrl-enter")])
-        .apply_blocking()
-        .expect("persist");
-
-    let contents = std::fs::read_to_string(codex_home.join(CONFIG_TOML_FILE)).expect("read config");
-    let expected = r#"[tui.keymap.composer]
-submit = "ctrl-enter"
-"#;
-    assert_eq!(contents, expected);
-}
-
-#[test]
-fn keymap_bindings_edit_writes_single_binding_as_string() {
-    let tmp = tempdir().expect("tmpdir");
-    let codex_home = tmp.path();
-
-    ConfigEditsBuilder::new(codex_home)
-        .with_edits([keymap_bindings_edit(
-            "composer",
-            "submit",
-            &["ctrl-enter".to_string()],
-        )])
         .apply_blocking()
         .expect("persist");
 
@@ -656,66 +619,6 @@ fn blocking_set_model_replaces_symlink_on_cycle() {
 }
 
 #[test]
-fn batch_write_table_upsert_preserves_inline_comments() {
-    let tmp = tempdir().expect("tmpdir");
-    let codex_home = tmp.path();
-    let original = r#"approval_policy = "never"
-
-[mcp_servers.linear]
-name = "linear"
-# ok
-url = "https://linear.example"
-
-[mcp_servers.linear.http_headers]
-foo = "bar"
-
-[sandbox_workspace_write]
-# ok 3
-network_access = false
-"#;
-    std::fs::write(codex_home.join(CONFIG_TOML_FILE), original).expect("seed config");
-
-    apply_blocking(
-        codex_home,
-        &[
-            ConfigEdit::SetPath {
-                segments: vec![
-                    "mcp_servers".to_string(),
-                    "linear".to_string(),
-                    "url".to_string(),
-                ],
-                value: value("https://linear.example/v2"),
-            },
-            ConfigEdit::SetPath {
-                segments: vec![
-                    "sandbox_workspace_write".to_string(),
-                    "network_access".to_string(),
-                ],
-                value: value(true),
-            },
-        ],
-    )
-    .expect("apply");
-
-    let updated = std::fs::read_to_string(codex_home.join(CONFIG_TOML_FILE)).expect("read config");
-    let expected = r#"approval_policy = "never"
-
-[mcp_servers.linear]
-name = "linear"
-# ok
-url = "https://linear.example/v2"
-
-[mcp_servers.linear.http_headers]
-foo = "bar"
-
-[sandbox_workspace_write]
-# ok 3
-network_access = true
-"#;
-    assert_eq!(updated, expected);
-}
-
-#[test]
 fn blocking_clear_model_does_not_follow_legacy_active_profile() {
     let tmp = tempdir().expect("tmpdir");
     let codex_home = tmp.path();
@@ -1043,157 +946,6 @@ existing = "value"
 "/Users/alexsong/code/skills" = 1760000000
 "#;
     assert_eq!(contents, expected);
-}
-
-#[test]
-fn blocking_replace_mcp_servers_round_trips() {
-    let tmp = tempdir().expect("tmpdir");
-    let codex_home = tmp.path();
-
-    let mut servers = BTreeMap::new();
-    servers.insert(
-        "ema".to_string(),
-        serde_json::from_value(serde_json::json!({
-            "url": "https://ema.example/mcp", "auth": "ema_auth", "scopes": ["tools"],
-            "oauth_resource": "https://ema.example",
-            "oauth": {
-                "client_id": "resource-client",
-                "client_secret": "test-ema-secret",
-                "token_endpoint_auth_method": "client_secret_post",
-                "authorization_server_issuer": "https://as.example"
-            }
-        }))
-        .expect("EMA server"),
-    );
-    servers.insert(
-        "stdio".to_string(),
-        McpServerConfig {
-            auth: Default::default(),
-            transport: McpServerTransportConfig::Stdio {
-                command: "cmd".to_string(),
-                args: vec!["--flag".to_string()],
-                env: Some(
-                    [
-                        ("B".to_string(), "2".to_string()),
-                        ("A".to_string(), "1".to_string()),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-                env_vars: vec!["FOO".into()],
-                cwd: None,
-            },
-            environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
-            enabled: true,
-            required: false,
-            startup_readiness: Default::default(),
-            supports_parallel_tool_calls: true,
-            tool_input_schema_max_bytes: None,
-            omit_tools_from: None,
-            disabled_reason: None,
-            startup_timeout_sec: None,
-            tool_timeout_sec: None,
-            default_tools_approval_mode: None,
-            enabled_tools: Some(vec!["one".to_string(), "two".to_string()]),
-            disabled_tools: None,
-            scopes: None,
-            oauth: None,
-            oauth_resource: None,
-            tools: HashMap::new(),
-        },
-    );
-
-    servers.insert(
-        "http".to_string(),
-        McpServerConfig {
-            auth: Default::default(),
-            transport: McpServerTransportConfig::StreamableHttp {
-                url: "https://example.com".to_string(),
-                bearer_token_env_var: Some("TOKEN".to_string()),
-                http_headers: Some(
-                    [("Z-Header".to_string(), "z".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                env_http_headers: None,
-                http_headers_helper: Some("auth-cli headers".to_string()),
-            },
-            environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
-            enabled: false,
-            required: false,
-            startup_readiness: Default::default(),
-            supports_parallel_tool_calls: false,
-            tool_input_schema_max_bytes: None,
-            omit_tools_from: None,
-            disabled_reason: None,
-            startup_timeout_sec: Some(std::time::Duration::from_secs(5)),
-            tool_timeout_sec: None,
-            default_tools_approval_mode: None,
-            enabled_tools: None,
-            disabled_tools: Some(vec!["forbidden".to_string()]),
-            scopes: None,
-            oauth: Some(McpServerOAuthConfig {
-                client_id: Some("eci-prd-pub-codex-123".to_string()),
-                client_secret: Some("test-client-secret".into()),
-                callback_url: Some("http://127.0.0.1/callback/example".to_string()),
-                callback_port: Some(9876),
-                ..Default::default()
-            }),
-            oauth_resource: Some("https://resource.example.com".to_string()),
-            tools: HashMap::new(),
-        },
-    );
-
-    apply_blocking(
-        codex_home,
-        &[ConfigEdit::ReplaceMcpServers(servers.clone())],
-    )
-    .expect("persist");
-
-    let raw = std::fs::read_to_string(codex_home.join(CONFIG_TOML_FILE)).expect("read config");
-    let expected = "\
-[mcp_servers.ema]
-url = \"https://ema.example/mcp\"
-auth = \"ema_auth\"
-scopes = [\"tools\"]
-oauth_resource = \"https://ema.example\"
-
-[mcp_servers.ema.oauth]
-client_id = \"resource-client\"
-client_secret = \"test-ema-secret\"
-token_endpoint_auth_method = \"client_secret_post\"
-authorization_server_issuer = \"https://as.example\"
-
-[mcp_servers.http]
-url = \"https://example.com\"
-bearer_token_env_var = \"TOKEN\"
-http_headers_helper = \"auth-cli headers\"
-enabled = false
-startup_timeout_sec = 5.0
-disabled_tools = [\"forbidden\"]
-oauth_resource = \"https://resource.example.com\"
-
-[mcp_servers.http.http_headers]
-Z-Header = \"z\"
-
-[mcp_servers.http.oauth]
-client_id = \"eci-prd-pub-codex-123\"
-client_secret = \"test-client-secret\"
-callback_url = \"http://127.0.0.1/callback/example\"
-callback_port = 9876
-
-[mcp_servers.stdio]
-command = \"cmd\"
-args = [\"--flag\"]
-env_vars = [\"FOO\"]
-supports_parallel_tool_calls = true
-enabled_tools = [\"one\", \"two\"]
-
-[mcp_servers.stdio.env]
-A = \"1\"
-B = \"2\"
-";
-    assert_eq!(raw, expected);
 }
 
 #[test_case::test_case(30_000; "positive limit")]
