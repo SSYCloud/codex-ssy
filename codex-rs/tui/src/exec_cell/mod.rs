@@ -7,8 +7,6 @@ mod transcript;
 
 pub(crate) use live_output::PendingLine;
 pub(crate) use model::CommandOutput;
-#[cfg(test)]
-pub(crate) use model::ExecCall;
 pub(crate) use model::ExecCell;
 pub(crate) use output_line::command_output_line;
 pub(crate) use output_line::plain_output_text;

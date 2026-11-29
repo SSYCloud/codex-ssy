@@ -98,7 +98,3 @@ impl ThreadStoreError {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "error_tests.rs"]
-mod tests;

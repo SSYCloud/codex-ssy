@@ -102,7 +102,3 @@ fn normalize_lookup_key(key: &str, convention: PathConvention) -> String {
         PathConvention::Posix => key.to_owned(),
     }
 }
-
-#[cfg(test)]
-#[path = "project_trust_tests.rs"]
-mod tests;

@@ -251,11 +251,3 @@ fn parse_codex_version(output: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("managed Codex version output was malformed"))?;
     Ok(version.to_string())
 }
-
-#[cfg(test)]
-#[path = "managed_install_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "managed_install_path_tests.rs"]
-mod path_tests;

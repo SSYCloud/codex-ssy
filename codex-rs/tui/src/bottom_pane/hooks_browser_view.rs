@@ -760,25 +760,25 @@ fn config_source_label(source: HookSource) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_event::AppEvent;
-    use crate::app_event_sender::AppEventSender;
-    use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+    
+    
+    
     use crate::render::renderable::Renderable;
-    use codex_app_server_protocol::HookErrorInfo;
+    
     use codex_app_server_protocol::HookEventName;
-    use codex_app_server_protocol::HookHandlerMetadata;
-    use codex_app_server_protocol::HookMetadata;
-    use codex_app_server_protocol::HookSource;
-    use codex_app_server_protocol::HookTrustStatus;
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use insta::assert_snapshot;
+    
+    
+    
+    
+    
+    
+    
     use pretty_assertions::assert_eq;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::style::Color;
-    use ratatui::style::Modifier;
-    use tokio::sync::mpsc::unbounded_channel;
+    
+    
 
     pub(super) fn render_buffer(view: &HooksBrowserView, width: u16) -> Buffer {
         let height = view.desired_height(width);

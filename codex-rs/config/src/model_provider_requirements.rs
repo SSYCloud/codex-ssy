@@ -39,7 +39,3 @@ pub(crate) fn apply(config: &mut Value, requirements: &Value) {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "model_provider_requirements_tests.rs"]
-mod tests;

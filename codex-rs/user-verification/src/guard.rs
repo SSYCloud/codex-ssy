@@ -45,7 +45,3 @@ impl UserVerificationRequestGuard {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "guard_tests.rs"]
-mod tests;

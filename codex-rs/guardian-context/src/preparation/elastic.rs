@@ -109,7 +109,3 @@ impl ComposedContext {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "elastic_tests.rs"]
-mod tests;

@@ -18,8 +18,6 @@ use crate::bottom_pane::ComposerRenderOptions;
 use crate::custom_terminal::Frame;
 use crate::empty_state_animation::ComposerState;
 use crate::footer_hint::HintFocus;
-#[cfg(test)]
-use crate::history_cell::HistoryRenderMode;
 use crate::keymap::KeymapContext;
 use crate::keymap::bindings_for_action;
 use crate::keymap::configured_binding_for_action;

@@ -1,5 +1,3 @@
-#[cfg(test)]
-use crate::app_command::AppCommand as Op;
 use codex_app_server_protocol::McpServerElicitationAction;
 use codex_app_server_protocol::RequestId as AppServerRequestId;
 use codex_protocol::ThreadId;

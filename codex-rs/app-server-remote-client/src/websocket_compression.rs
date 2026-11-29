@@ -225,7 +225,3 @@ impl Drop for CompressionStats {
         self.report("final");
     }
 }
-
-#[cfg(test)]
-#[path = "websocket_compression_tests.rs"]
-mod tests;

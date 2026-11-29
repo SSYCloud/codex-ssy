@@ -43,11 +43,7 @@ use crate::keymap::ListKeymap;
 use crate::keymap::RuntimeKeymap;
 use crate::render::renderable::Renderable;
 
-#[cfg(test)]
-use crate::app_command::AppCommand as Op;
 use codex_app_server_protocol::ToolRequestUserInputAnswer;
-#[cfg(test)]
-use codex_app_server_protocol::ToolRequestUserInputOption;
 use codex_app_server_protocol::ToolRequestUserInputParams;
 use codex_app_server_protocol::ToolRequestUserInputQuestion;
 use codex_app_server_protocol::ToolRequestUserInputResponse;

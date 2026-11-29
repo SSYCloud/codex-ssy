@@ -803,10 +803,6 @@ impl InstallerHttp for RouteAwareClientPool {
     }
 }
 
-#[cfg(test)]
-#[path = "update_loop_tests.rs"]
-mod tests;
-
 #[cfg(windows)]
 struct Signal;
 

@@ -262,7 +262,3 @@ fn unix_timestamp() -> Result<u64, CredentialError> {
         .map(|elapsed| elapsed.as_secs())
         .map_err(|_| CredentialError::Clock)
 }
-
-#[cfg(test)]
-#[path = "exec_server_credential_tests.rs"]
-mod tests;

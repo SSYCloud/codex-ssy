@@ -247,8 +247,6 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::ResponseIncompleteError;
 use codex_protocol::error::Result as CodexResult;
-#[cfg(test)]
-use codex_protocol::exec_output::StreamOutput;
 
 pub(crate) mod async_compaction;
 pub(crate) mod file_audio;
@@ -309,8 +307,6 @@ use self::code_mode_warning::unsupported_code_mode_warning;
 use self::compaction_replacement::CompactedHistoryReplacement;
 pub(crate) use self::compaction_replacement::PrefixCompactionInstallation;
 pub(crate) use self::environment::ThreadEnvironmentDefaults;
-#[cfg(test)]
-use self::handlers::submission_dispatch_span;
 use self::handlers::submission_loop;
 pub(crate) use self::input_queue::InputQueueActivity;
 pub(crate) use self::input_queue::InputQueueEntry;
@@ -326,13 +322,9 @@ use self::session::Session;
 use self::session::SessionConfiguration;
 use self::session::SessionSettingsCommit;
 pub(crate) use self::session::SessionSettingsUpdate;
-#[cfg(test)]
-use self::turn::AssistantMessageStreamParsers;
 use self::turn::PreparedToolRecommendations;
 use self::turn::RealtimeEventText;
 use self::turn::agent_message_text;
-#[cfg(test)]
-use self::turn::collect_explicit_app_ids_from_skill_items;
 use self::turn::realtime_text_for_event;
 use self::turn_context::TurnContext;
 
@@ -352,18 +344,12 @@ use crate::state::ReasoningEffortPin;
 use crate::state::SessionServices;
 use crate::state::SessionState;
 use crate::state::TaskKind;
-#[cfg(test)]
-use crate::stream_events_utils::HandleOutputCtx;
-#[cfg(test)]
-use crate::stream_events_utils::handle_output_item_done;
 use crate::tasks::ReviewTask;
 use crate::tools::ApprovalContext;
 use crate::tools::handlers::PreparedPermissionRequest;
 use crate::tools::network_approval::NetworkApprovalService;
 use crate::tools::network_approval::build_blocked_request_observer;
 use crate::tools::network_approval::build_network_policy_decider;
-#[cfg(test)]
-use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::ToolSuggestCandidates;
 use crate::tools::sandboxing::ApprovalStore;
 use crate::tools::spec_plan::tool_suggest_enabled;
@@ -439,8 +425,6 @@ use codex_tools::ToolName;
 use codex_user_input::LocalImagePreparation;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
-#[cfg(test)]
-use codex_utils_stream_parser::ProposedPlanSegment;
 
 /// Whether reported usage updates the installed context baseline or only spending.
 #[derive(Clone, Copy)]

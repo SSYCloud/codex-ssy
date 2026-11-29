@@ -27,10 +27,6 @@ pub(crate) use actions::KeymapActionFilter;
 use capture::KeymapCaptureView;
 pub(crate) use debug::build_keymap_debug_view;
 pub(crate) use picker::KEYMAP_PICKER_VIEW_ID;
-#[cfg(test)]
-pub(crate) use picker::build_keymap_picker_params;
-#[cfg(test)]
-pub(crate) use picker::build_keymap_picker_params_for_selected_action;
 pub(crate) use picker::build_keymap_picker_params_for_selected_action_with_filter;
 pub(crate) use picker::build_keymap_picker_params_with_filter;
 
@@ -62,8 +58,6 @@ use actions::KEYMAP_ACTIONS;
 pub(crate) use actions::action_label;
 use actions::binding_slot;
 use actions::format_action_binding_summary;
-#[cfg(test)]
-use debug::KeymapDebugView;
 
 pub(crate) const KEYMAP_ACTION_MENU_VIEW_ID: &str = "keymap-action-menu";
 pub(crate) const KEYMAP_REPLACE_BINDING_MENU_VIEW_ID: &str = "keymap-replace-binding-menu";

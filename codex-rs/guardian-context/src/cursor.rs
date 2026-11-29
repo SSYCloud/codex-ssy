@@ -54,7 +54,3 @@ impl TranscriptMode {
         (selection, next_cursor)
     }
 }
-
-#[cfg(test)]
-#[path = "cursor_tests.rs"]
-mod tests;

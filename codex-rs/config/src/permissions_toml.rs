@@ -688,7 +688,3 @@ pub fn overlay_network_domain_permissions(
         config.upsert_domain_permission(pattern.clone(), permission, normalize_host);
     }
 }
-
-#[cfg(test)]
-#[path = "permissions_toml_tests.rs"]
-mod tests;

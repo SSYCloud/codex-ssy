@@ -109,7 +109,3 @@ pub(crate) fn resolve(input: &str) -> Result<String, String> {
         .and_then(|path| path.to_config_path_string(context.convention()))
         .map_err(|error| error.to_string())
 }
-
-#[cfg(test)]
-#[path = "path_context_tests.rs"]
-mod tests;

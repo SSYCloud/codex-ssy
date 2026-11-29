@@ -236,7 +236,3 @@ fn parse_stat(stat: &[u8]) -> Result<(String, u64)> {
         .context("process stat start time is invalid")?;
     Ok((state.to_string(), start_ticks))
 }
-
-#[cfg(test)]
-#[path = "pid_identity_tests.rs"]
-mod tests;

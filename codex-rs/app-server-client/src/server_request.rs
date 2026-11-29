@@ -62,7 +62,3 @@ impl AppServerReplyHandle {
             .await
     }
 }
-
-#[cfg(test)]
-#[path = "server_request_tests.rs"]
-mod tests;

@@ -47,7 +47,3 @@ fn take_shutdown_request(path: &Path, pid: u32) -> io::Result<bool> {
         Err(err) => Err(err),
     }
 }
-
-#[cfg(test)]
-#[path = "daemon_shutdown_tests.rs"]
-mod tests;

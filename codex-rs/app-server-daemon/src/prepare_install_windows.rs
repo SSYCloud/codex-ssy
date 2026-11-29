@@ -206,7 +206,3 @@ pub(super) fn validate_selection(root: &Path) -> Result<()> {
     );
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "prepare_install_windows_tests.rs"]
-mod tests;

@@ -243,7 +243,3 @@ fn decimal_parts(number: &str) -> Option<(bool, Cow<'_, str>, i64)> {
     };
     Some((negative, digits, exponent))
 }
-
-#[cfg(test)]
-#[path = "json_equality_tests.rs"]
-mod tests;

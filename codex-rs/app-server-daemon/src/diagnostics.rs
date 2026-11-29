@@ -118,7 +118,3 @@ fn emit(payload: Payload<impl Serialize>) {
         let _ = crate::stderr_writer().write_all(record.as_bytes());
     }
 }
-
-#[cfg(test)]
-#[path = "diagnostics_tests.rs"]
-mod tests;

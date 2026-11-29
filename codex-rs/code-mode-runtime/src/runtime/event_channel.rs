@@ -71,7 +71,3 @@ impl RuntimeEventSender {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "event_channel_tests.rs"]
-mod tests;

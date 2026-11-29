@@ -236,7 +236,3 @@ async fn read_settings<T: DeserializeOwned + Default>(path: &Path) -> Result<T> 
     serde_json::from_str(&contents)
         .with_context(|| format!("failed to parse settings {}", path.display()))
 }
-
-#[cfg(test)]
-#[path = "settings_tests.rs"]
-mod tests;

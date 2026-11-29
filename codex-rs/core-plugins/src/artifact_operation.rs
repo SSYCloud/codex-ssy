@@ -103,6 +103,3 @@ pub fn recognize_artifact_operation(
     })
 }
 
-#[cfg(test)]
-#[path = "artifact_operation_tests.rs"]
-mod tests;

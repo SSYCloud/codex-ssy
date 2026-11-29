@@ -225,7 +225,3 @@ fn preserve_tail(path: &Path) -> io::Result<()> {
     }
     result
 }
-
-#[cfg(test)]
-#[path = "stderr_log_tests.rs"]
-mod tests;

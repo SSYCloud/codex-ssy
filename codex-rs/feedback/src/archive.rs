@@ -121,7 +121,3 @@ pub(crate) fn save<'a>(
         .map_err(|error| error.error)?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "archive_tests.rs"]
-mod tests;

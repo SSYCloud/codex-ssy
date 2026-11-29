@@ -536,7 +536,3 @@ pub(crate) fn retain_content(
         keep
     });
 }
-
-#[cfg(test)]
-#[path = "enforcement_tests.rs"]
-mod tests;

@@ -213,9 +213,9 @@ mod tests {
     use serial_test::serial;
 
     use super::TerminalStderrGuard;
-    use super::finish;
-    use super::pause;
-    use super::resume;
+    
+    
+    
 
     struct CapturedStderr {
         saved_stderr: OwnedFd,

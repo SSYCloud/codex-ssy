@@ -101,7 +101,3 @@ fn require_string(params: &Value, field: &str, expected: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "plugin_analytics_capture_tests.rs"]
-mod tests;

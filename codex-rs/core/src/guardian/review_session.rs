@@ -23,15 +23,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-#[cfg(test)]
-use std::time::Duration;
 
 use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_analytics::GuardianReviewSessionAnalyticsParams;
 use codex_analytics::GuardianReviewSessionKind;
 use codex_extension_api::Instructions;
-#[cfg(test)]
-use codex_guardian_reviewer::ConversationState;
 use codex_guardian_reviewer::GuardianReviewForkSnapshot;
 pub use codex_guardian_reviewer::GuardianReviewState;
 use codex_guardian_reviewer::GuardianTranscriptSource;
@@ -53,8 +49,6 @@ use codex_protocol::openai_models::GuardianScope;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::Event;
-#[cfg(test)]
-use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TokenUsage;
@@ -94,8 +88,6 @@ use super::GuardianReviewContext;
 use super::input_budget::PendingReviewContext;
 use super::prompt::GUARDIAN_TRANSCRIPT_START;
 use super::prompt::GuardianPromptMode;
-#[cfg(test)]
-use super::prompt::GuardianTranscriptCursor;
 use super::prompt::GuardianTranscriptHistory;
 use super::request_budget::ExhaustedReviewBudget;
 use super::review::guardian_review_session_config;

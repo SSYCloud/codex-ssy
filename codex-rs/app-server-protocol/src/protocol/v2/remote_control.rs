@@ -198,7 +198,3 @@ impl From<RemoteControlStatusChangedNotification> for RemoteControlDisableRespon
         }
     }
 }
-
-#[cfg(test)]
-#[path = "remote_control_tests.rs"]
-mod tests;

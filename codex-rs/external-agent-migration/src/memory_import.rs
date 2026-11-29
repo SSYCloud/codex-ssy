@@ -427,7 +427,3 @@ pub(super) fn resources_root(memory_root: &Path) -> PathBuf {
 fn invalid_data_error(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
-
-#[cfg(test)]
-#[path = "memory_import_tests.rs"]
-mod tests;

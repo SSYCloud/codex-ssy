@@ -336,29 +336,29 @@ impl WidgetRef for &StandaloneSelectionView<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::StartupHooksReviewSelection;
-    use super::review_is_needed;
-    use super::selected_choice;
-    use super::selection_view;
-    use crate::app_event::AppEvent;
-    use crate::app_event_sender::AppEventSender;
-    use crate::bottom_pane::BottomPaneView;
-    use crate::keymap::RuntimeKeymap;
+    
+    
+    
+    
+    
+    
+    
+    
     use crate::render::renderable::Renderable;
-    use codex_app_server_protocol::HookEventName;
-    use codex_app_server_protocol::HookHandlerMetadata;
-    use codex_app_server_protocol::HookMetadata;
-    use codex_app_server_protocol::HookSource;
-    use codex_app_server_protocol::HookTrustStatus;
-    use codex_app_server_protocol::HooksListEntry;
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-    use insta::assert_snapshot;
-    use pretty_assertions::assert_eq;
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
-    use tokio::sync::mpsc::unbounded_channel;
+    
 
     fn render_lines(view: &crate::bottom_pane::ListSelectionView, width: u16) -> String {
         let height = view.desired_height(width);

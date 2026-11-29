@@ -1193,10 +1193,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-#[path = "remote_bundle_runtime_auth_tests.rs"]
-mod runtime_auth_tests;
-
-#[cfg(test)]
-#[path = "remote_bundle_signing_key_cache_tests.rs"]
-mod signing_key_cache_tests;

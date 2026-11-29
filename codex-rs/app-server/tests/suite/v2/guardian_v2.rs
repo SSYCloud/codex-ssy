@@ -24,7 +24,6 @@ use axum::routing::get;
 use axum::routing::post;
 use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
-use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ImageReference;
 use codex_app_server_protocol::ItemGuardianApprovalReviewStartedNotification;
 use codex_app_server_protocol::SandboxMode;

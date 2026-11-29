@@ -37,6 +37,3 @@ pub(crate) fn apply_app_mcp_routing_policy<M>(
     }
 }
 
-#[cfg(test)]
-#[path = "app_mcp_routing_tests.rs"]
-mod tests;

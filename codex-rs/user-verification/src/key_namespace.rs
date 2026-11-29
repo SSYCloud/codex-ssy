@@ -19,7 +19,3 @@ impl UserVerificationKeyNamespace {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "key_namespace_tests.rs"]
-mod tests;

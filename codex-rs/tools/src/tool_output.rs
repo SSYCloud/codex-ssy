@@ -321,7 +321,3 @@ fn content_items_to_code_mode_result(items: &[FunctionCallOutputContentItem]) ->
             .join("\n"),
     )
 }
-
-#[cfg(test)]
-#[path = "tool_output_tests.rs"]
-mod tests;

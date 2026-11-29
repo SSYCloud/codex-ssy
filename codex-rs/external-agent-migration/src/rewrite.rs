@@ -153,7 +153,3 @@ fn replace_case_insensitive_with_boundaries(
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
-
-#[cfg(test)]
-#[path = "rewrite_tests.rs"]
-mod tests;

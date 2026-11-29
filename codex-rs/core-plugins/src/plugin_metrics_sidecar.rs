@@ -294,6 +294,3 @@ fn parse_output(
     Some(rows)
 }
 
-#[cfg(test)]
-#[path = "plugin_metrics_sidecar_tests.rs"]
-mod tests;

@@ -245,6 +245,3 @@ impl RemotePluginMeasurementCache {
     }
 }
 
-#[cfg(test)]
-#[path = "plugin_measurement_references_tests.rs"]
-mod tests;

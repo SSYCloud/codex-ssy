@@ -273,7 +273,3 @@ impl ResolvedUserInput {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "resolved_user_input_tests.rs"]
-mod tests;

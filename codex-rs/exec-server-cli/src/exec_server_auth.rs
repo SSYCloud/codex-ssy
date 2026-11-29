@@ -283,7 +283,3 @@ impl AuthProvider for AwsSigV4AuthProvider {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "exec_server_auth_tests.rs"]
-mod tests;

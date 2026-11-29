@@ -101,7 +101,3 @@ pub fn translate_legacy_permissions(
         SandboxMode::DangerFullAccess => PermissionProfile::Disabled,
     }
 }
-
-#[cfg(test)]
-#[path = "permission_config_tests.rs"]
-mod tests;

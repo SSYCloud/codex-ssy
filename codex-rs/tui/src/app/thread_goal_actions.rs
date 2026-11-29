@@ -380,9 +380,9 @@ fn should_confirm_before_replacing_goal(goal: &ThreadGoal) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::history_cell::HistoryCell;
+    
     use pretty_assertions::assert_eq;
-    use ratatui::layout::Rect;
+    
 
     use super::*;
 

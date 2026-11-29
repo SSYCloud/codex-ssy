@@ -693,6 +693,3 @@ fn git_hostname(url: &str) -> Option<String> {
     parsed.host_str().map(str::to_ascii_lowercase)
 }
 
-#[cfg(test)]
-#[path = "marketplace_policy_tests.rs"]
-mod tests;

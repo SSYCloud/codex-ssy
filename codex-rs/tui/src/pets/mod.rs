@@ -38,8 +38,6 @@ pub(crate) use ambient::PetNotificationKind;
 #[cfg(test)]
 pub(crate) use ambient::test_ambient_pet;
 pub(crate) use asset_pack::builtin_spritesheet_path;
-#[cfg(test)]
-pub(crate) use asset_pack::write_test_pack;
 pub(crate) use image_protocol::ImageProtocol;
 pub(crate) use image_protocol::KittyPlacement;
 pub(crate) use image_protocol::PetImageSupport;

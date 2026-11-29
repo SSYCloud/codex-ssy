@@ -365,8 +365,8 @@ fn skills_toggle_hint_line(keymap: &ListKeymap) -> Line<'static> {
 mod tests {
     use super::*;
     use crate::app_event::AppEvent;
-    use insta::assert_snapshot;
-    use pretty_assertions::assert_eq;
+    
+    
     use ratatui::layout::Rect;
     use tokio::sync::mpsc::unbounded_channel;
 

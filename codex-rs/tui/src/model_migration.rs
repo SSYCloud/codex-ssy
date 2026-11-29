@@ -408,18 +408,18 @@ fn fill_migration_markdown(template: &str, current_model: &str, target_model: &s
 
 #[cfg(test)]
 mod tests {
-    use super::ModelMigrationCopy;
+    
     use super::ModelMigrationScreen;
     use super::migration_copy_for_models;
-    use crate::custom_terminal::Terminal;
+    
     use crate::tui::FrameRequester;
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
-    use crossterm::event::KeyModifiers;
-    use insta::assert_snapshot;
-    use pretty_assertions::assert_eq;
-    use ratatui::layout::Rect;
-    use ratatui::widgets::FrameExt;
+    
+    
+    
+    
+    
 
     #[test]
     fn escape_key_accepts_prompt() {

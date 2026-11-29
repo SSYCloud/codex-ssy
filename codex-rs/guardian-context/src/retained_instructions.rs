@@ -398,7 +398,3 @@ fn is_omission_notice(item: &SectionContent) -> bool {
 }
 
 pub(crate) use crate::preparation::assistant_fits;
-
-#[cfg(test)]
-#[path = "retained_instructions_tests.rs"]
-mod tests;

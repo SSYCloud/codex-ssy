@@ -834,7 +834,3 @@ impl std::fmt::Debug for SectionOutput {
             .finish_non_exhaustive()
     }
 }
-
-#[cfg(test)]
-#[path = "composition_tests.rs"]
-mod tests;

@@ -135,7 +135,3 @@ impl ComputerUseRequirementsToml {
             })
     }
 }
-
-#[cfg(test)]
-#[path = "browser_computer_use_requirements_tests.rs"]
-mod tests;

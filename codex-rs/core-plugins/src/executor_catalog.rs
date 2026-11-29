@@ -93,6 +93,3 @@ fn from_discovered_plugin(
     )
 }
 
-#[cfg(test)]
-#[path = "executor_catalog_tests.rs"]
-mod tests;

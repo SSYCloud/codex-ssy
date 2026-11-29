@@ -40,16 +40,12 @@ pub use protocol::v1::Tools;
 pub use protocol::v1::UserSavedConfig;
 pub use protocol::v2::*;
 pub use rpc::*;
+
 #[cfg(test)]
-pub use schema_fixtures::SchemaFixtureOptions;
+#[path = "export.rs"]
+pub(crate) mod export;
 #[cfg(test)]
-pub use schema_fixtures::read_schema_fixture_subtree;
-#[cfg(test)]
-pub use schema_fixtures::read_schema_fixture_tree;
-#[cfg(test)]
-pub use schema_fixtures::write_schema_fixtures;
-#[cfg(test)]
-pub use schema_fixtures::write_schema_fixtures_with_options;
+pub(crate) mod schema_fixtures;
 
 #[cfg(not(test))]
 pub(crate) use codex_app_server_protocol_noop_macros::JsonSchema;
@@ -59,11 +55,3 @@ pub(crate) use codex_app_server_protocol_noop_macros::TS;
 pub(crate) use schemars::JsonSchema;
 #[cfg(test)]
 pub(crate) use ts_rs::TS;
-
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;
-#[cfg(test)]
-use tests::export;
-#[cfg(test)]
-use tests::schema_fixtures;

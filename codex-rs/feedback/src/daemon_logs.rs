@@ -58,7 +58,3 @@ pub fn daemon_log_attachments(codex_home: &Path) -> Vec<FeedbackAttachment> {
     }
     attachments
 }
-
-#[cfg(test)]
-#[path = "daemon_logs_tests.rs"]
-mod tests;

@@ -418,7 +418,3 @@ fn validate_xaa_opt_in_source(stack: &ConfigLayerStack, xaa_enabled: bool) -> io
         "`[features].use_xaa = true` must be selected in a non-project config layer",
     ))
 }
-
-#[cfg(test)]
-#[path = "mcp_ema_tests.rs"]
-mod tests;

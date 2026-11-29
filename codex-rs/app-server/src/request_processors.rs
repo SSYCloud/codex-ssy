@@ -340,8 +340,6 @@ use codex_core::ForkSnapshot;
 use codex_core::McpManager;
 use codex_core::NewThread;
 use codex_core::NotSubmittedReason;
-#[cfg(test)]
-use codex_core::SessionMeta;
 use codex_core::StartThreadOptions;
 use codex_core::SteerSubmission;
 use codex_core::ThreadConfigSnapshot;
@@ -527,8 +525,6 @@ use tracing::info;
 use tracing::warn;
 use uuid::Uuid;
 
-#[cfg(test)]
-use codex_app_server_protocol::ServerRequest;
 
 pub(crate) mod account_processor;
 mod apps_processor;

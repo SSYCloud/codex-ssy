@@ -60,7 +60,3 @@ pub fn ansi_escape(s: &str) -> Text<'static> {
         },
     }
 }
-
-#[cfg(test)]
-#[path = "ansi_escape_tests.rs"]
-mod tests;

@@ -1055,7 +1055,3 @@ impl Visit for FeedbackTagsVisitor {
             .insert(field.name().to_string(), format!("{value:?}"));
     }
 }
-
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;

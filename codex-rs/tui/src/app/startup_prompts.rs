@@ -424,7 +424,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use ratatui::text::Line;
     use std::path::PathBuf;
-    use tempfile::tempdir;
+    
     use tokio::sync::mpsc::unbounded_channel;
 
     fn skill_error(path: &str, message: &str) -> SkillErrorInfo {

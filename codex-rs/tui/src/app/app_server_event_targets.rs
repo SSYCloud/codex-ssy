@@ -245,14 +245,14 @@ mod tests {
     use codex_app_server_protocol::ServerNotification;
     use codex_app_server_protocol::ThreadAttachmentOperation;
     use codex_app_server_protocol::ThreadAttachmentUpdatedNotification;
-    use codex_app_server_protocol::ThreadSettings;
-    use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
+    
+    
     use codex_app_server_protocol::WarningNotification;
     use codex_protocol::ThreadId;
-    use codex_protocol::config_types::CollaborationMode;
-    use codex_protocol::config_types::ModeKind;
-    use codex_protocol::config_types::Settings;
-    use codex_protocol::openai_models::ReasoningEffort;
+    
+    
+    
+    
     use pretty_assertions::assert_eq;
 
     #[test]

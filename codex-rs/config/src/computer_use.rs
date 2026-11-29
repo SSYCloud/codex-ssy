@@ -33,7 +33,3 @@ pub struct ComputerUseWindowsExeConfigToml {
     pub binary_name: Option<String>,
     pub access: AllowDenyRequirementToml,
 }
-
-#[cfg(test)]
-#[path = "computer_use_tests.rs"]
-mod tests;

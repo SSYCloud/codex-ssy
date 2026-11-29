@@ -715,7 +715,7 @@ mod tests {
     use super::ExternalAgentConfigMigrationScreen;
     use super::FocusArea;
     use super::MigrationView;
-    use crate::custom_terminal::Terminal;
+    
     use crate::tui::FrameRequester;
     use codex_app_server_protocol::ExternalAgentConfigMigrationItem;
     use codex_app_server_protocol::ExternalAgentConfigMigrationItemType;

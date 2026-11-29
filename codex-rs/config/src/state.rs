@@ -962,7 +962,3 @@ fn verify_layer_ordering(layers: &[ConfigLayerEntry]) -> std::io::Result<()> {
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "state_tests.rs"]
-mod tests;

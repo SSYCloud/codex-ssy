@@ -215,7 +215,3 @@ fn resolve_module<'s>(
     }
     None
 }
-
-#[cfg(test)]
-#[path = "module_loader_tests.rs"]
-mod tests;

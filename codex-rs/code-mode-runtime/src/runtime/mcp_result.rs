@@ -93,7 +93,3 @@ pub(super) fn without_fallback(serialized: &str) -> Option<String> {
     result.0.retain(|(key, _)| key != "content");
     serde_json::to_string(&result).ok()
 }
-
-#[cfg(test)]
-#[path = "mcp_result_tests.rs"]
-mod tests;

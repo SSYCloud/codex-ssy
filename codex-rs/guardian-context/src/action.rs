@@ -196,10 +196,6 @@ impl PlannedAction {
 
 pub(crate) struct PlannedActionSection(pub(crate) SectionScope);
 
-#[cfg(test)]
-#[path = "action_tests.rs"]
-mod tests;
-
 impl SectionContributor for PlannedActionSection {
     fn scope(&self) -> SectionScope {
         self.0

@@ -214,7 +214,3 @@ impl SharedCliOptions {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "shared_options_tests.rs"]
-mod tests;

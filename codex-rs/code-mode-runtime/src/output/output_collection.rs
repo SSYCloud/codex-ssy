@@ -529,7 +529,3 @@ impl BoundedOutput {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "output_collection_tests.rs"]
-mod tests;

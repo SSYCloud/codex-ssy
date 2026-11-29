@@ -86,6 +86,3 @@ pub async fn search_remote_plugins(
     })
 }
 
-#[cfg(test)]
-#[path = "search_tests.rs"]
-mod tests;

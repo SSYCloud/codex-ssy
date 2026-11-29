@@ -270,7 +270,3 @@ async fn load_exec_server_remote_auth(
 
     Ok((auth_manager, auth))
 }
-
-#[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;

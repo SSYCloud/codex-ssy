@@ -51,8 +51,6 @@ mod layout;
 
 #[path = "startup_draft_input.rs"]
 mod input;
-#[cfg(test)]
-use input::handle_startup_draft_key;
 
 /// Locally resolved presentation used before the first editable frame.
 pub(crate) struct StartupScreen {

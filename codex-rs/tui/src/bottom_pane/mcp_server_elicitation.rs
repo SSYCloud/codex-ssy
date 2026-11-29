@@ -2,8 +2,6 @@ use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-#[cfg(test)]
-use crate::app_command::AppCommand as Op;
 use codex_app_server_protocol::McpElicitationEnumSchema;
 use codex_app_server_protocol::McpElicitationNumberSchema;
 use codex_app_server_protocol::McpElicitationNumberType;

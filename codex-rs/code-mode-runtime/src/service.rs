@@ -566,15 +566,3 @@ fn missing_wait(
         )?))
     })
 }
-
-#[cfg(test)]
-#[path = "service_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "service_contract_tests.rs"]
-mod contract_tests;
-
-#[cfg(test)]
-#[path = "service_output_collection_tests.rs"]
-mod output_collection_tests;

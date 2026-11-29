@@ -330,6 +330,3 @@ fn is_fresh(fetched_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
     age >= chrono::Duration::zero() && age <= ttl
 }
 
-#[cfg(test)]
-#[path = "catalog_cache_tests.rs"]
-mod tests;

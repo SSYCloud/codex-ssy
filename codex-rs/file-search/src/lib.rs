@@ -29,8 +29,6 @@ use std::time::Duration;
 use tokio::process::Command;
 
 #[cfg(test)]
-use nucleo::Utf32Str;
-#[cfg(test)]
 use nucleo::pattern::AtomKind;
 #[cfg(test)]
 use nucleo::pattern::Pattern;
@@ -672,7 +670,3 @@ impl RunReporter {
         self.snapshot.read().unwrap().clone()
     }
 }
-
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;

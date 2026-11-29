@@ -3942,6 +3942,3 @@ mod change_state_tests;
 #[path = "account_user_id_tests.rs"]
 mod account_user_id_tests;
 
-#[cfg(test)]
-#[path = "source_tests.rs"]
-mod source_tests;

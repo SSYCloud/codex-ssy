@@ -534,10 +534,10 @@ fn hook_completed_bullet(status: HookRunStatus) -> Span<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codex_app_server_protocol::HookEventName;
-    use pretty_assertions::assert_eq;
-    use ratatui::style::Color;
-    use ratatui::style::Modifier;
+    
+    
+    
+    
 
     fn line_texts(lines: &[Line<'_>]) -> Vec<String> {
         lines.iter().map(line_text).collect()

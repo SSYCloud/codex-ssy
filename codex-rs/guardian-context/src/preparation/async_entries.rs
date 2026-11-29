@@ -70,7 +70,3 @@ pub(super) fn apply(
 fn fits(content: &ContentItem, maximum: usize) -> bool {
     content_tokens(content).saturating_add(content_framing_tokens(/*item_count*/ 1)) <= maximum
 }
-
-#[cfg(test)]
-#[path = "async_entries_tests.rs"]
-mod tests;

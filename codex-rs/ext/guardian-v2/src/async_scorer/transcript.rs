@@ -9,8 +9,6 @@ use codex_guardian_context::ContextTarget;
 use codex_guardian_context::ConversationTranscriptConfig;
 use codex_guardian_context::ConversationTranscriptOptions;
 use codex_guardian_context::GuardianRootMessage;
-#[cfg(test)]
-use codex_guardian_context::MANUAL_APPROVAL_DEVELOPER_PREFIX;
 use codex_guardian_context::PlannedAction;
 use codex_guardian_context::PreviousReviews;
 use codex_guardian_context::SectionError;

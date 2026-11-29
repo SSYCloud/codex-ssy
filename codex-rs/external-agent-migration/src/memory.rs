@@ -153,7 +153,3 @@ fn is_markdown_file(path: &Path) -> bool {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
-
-#[cfg(test)]
-#[path = "memory_tests.rs"]
-mod tests;

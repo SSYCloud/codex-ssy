@@ -7,8 +7,6 @@ use codex_guardian_context::SectionError;
 use codex_guardian_context::SectionHistory;
 use codex_guardian_context::SectionInput;
 use codex_guardian_context::SelectedExecOutputPredicate;
-#[cfg(test)]
-pub(crate) use codex_guardian_context::TranscriptCursor as GuardianTranscriptCursor;
 pub(crate) use codex_guardian_context::TranscriptMode as GuardianPromptMode;
 use codex_guardian_context::default_registry;
 #[cfg(test)]

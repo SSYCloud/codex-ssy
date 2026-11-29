@@ -56,10 +56,6 @@ use codex_otel::RuntimeMetricsSummary;
 use codex_protocol::account::PlanType;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::approvals::NetworkPolicyAmendment;
-#[cfg(test)]
-use codex_protocol::mcp::Resource;
-#[cfg(test)]
-use codex_protocol::mcp::ResourceTemplate;
 use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::local_image_label_text;

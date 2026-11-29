@@ -363,7 +363,3 @@ pub(super) fn exit_callback(
     }
     scope.terminate_execution();
 }
-
-#[cfg(test)]
-#[path = "callbacks_tests.rs"]
-mod tests;

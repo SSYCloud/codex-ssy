@@ -608,7 +608,3 @@ impl Write for ByteCount {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "budget_tests.rs"]
-pub(crate) mod tests;

@@ -59,8 +59,6 @@ use crate::tools::sandboxing::ApprovalRequestReasons;
 pub(crate) use approval_request::GuardianApprovalRequest;
 pub(crate) use approval_request::GuardianMcpAnnotations;
 pub(crate) use approval_request::GuardianNetworkAccessTrigger;
-#[cfg(test)]
-pub(crate) use approval_request::guardian_approval_request_to_json;
 pub(crate) use codex_guardian_reviewer::guardian_truncate_text;
 pub(crate) use codex_guardian_reviewer::is_basic_session_source;
 pub(crate) use decision::decide_approval;
@@ -235,20 +233,4 @@ impl From<&Arc<TurnContext>> for GuardianReviewContext {
     }
 }
 
-#[cfg(test)]
-use codex_guardian_reviewer::guardian_output_schema;
 
-#[cfg(test)]
-use approval_request::guardian_assessment_action;
-#[cfg(test)]
-use codex_guardian_reviewer::GuardianReviewOutcome;
-#[cfg(test)]
-use prompt::GuardianPromptMode;
-#[cfg(test)]
-use prompt::build_guardian_prompt_items;
-#[cfg(test)]
-use prompt::collect_guardian_prompt_items_with_parent_turn;
-#[cfg(test)]
-use review::run_guardian_review_session_with_retry as run_guardian_review_session_for_test;
-#[cfg(test)]
-use review_session::build_guardian_review_session_config as build_guardian_review_session_config_for_test;

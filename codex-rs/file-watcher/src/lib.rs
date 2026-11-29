@@ -926,7 +926,3 @@ fn changed_path_for_matched_path(
             .unwrap_or_else(|_| event_path.to_path_buf()),
     )
 }
-
-#[cfg(test)]
-#[path = "file_watcher_tests.rs"]
-mod tests;

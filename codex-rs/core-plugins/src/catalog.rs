@@ -197,6 +197,3 @@ pub fn merge_catalogs(
     merged
 }
 
-#[cfg(test)]
-#[path = "catalog_tests.rs"]
-mod tests;

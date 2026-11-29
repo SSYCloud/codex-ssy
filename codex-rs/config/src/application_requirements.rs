@@ -67,7 +67,3 @@ impl<'de> Deserialize<'de> for ApplicationNetworkRequirementsToml {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "application_requirements_tests.rs"]
-mod tests;

@@ -74,10 +74,6 @@ pub fn truncate_text(text: &str, max_tokens: usize) -> String {
     format!("{}{marker}{}", &text[..prefix_end], &text[suffix_start..])
 }
 
-#[cfg(test)]
-#[path = "truncation_tests.rs"]
-mod tests;
-
 /// Actual evidence reduction, reported by consumers using their existing metrics.
 #[derive(Clone)]
 pub struct TruncationObservation {

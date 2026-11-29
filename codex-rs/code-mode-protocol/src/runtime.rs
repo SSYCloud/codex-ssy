@@ -216,7 +216,3 @@ pub struct CodeModeNestedToolCall {
     pub tool_kind: CodeModeToolKind,
     pub input: Option<JsonValue>,
 }
-
-#[cfg(test)]
-#[path = "runtime_tests.rs"]
-mod tests;

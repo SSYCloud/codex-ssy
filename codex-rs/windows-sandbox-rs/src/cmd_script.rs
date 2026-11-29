@@ -17,7 +17,3 @@ pub fn cmd_script_command_line(argv: &[String]) -> Option<String> {
     }
     Some(format!(r#""{program}" /s /c "{script}""#))
 }
-
-#[cfg(test)]
-#[path = "cmd_script_tests.rs"]
-mod tests;

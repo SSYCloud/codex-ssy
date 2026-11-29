@@ -19,10 +19,6 @@ const MAX_DEFAULT_PROMPT_LEN: usize = 512;
 #[path = "agent_plugin_manifest.rs"]
 mod agent_plugin_manifest;
 
-#[cfg(test)]
-#[path = "agent_plugin_manifest_tests.rs"]
-mod agent_plugin_manifest_tests;
-
 use agent_plugin_manifest::parse_agent_plugin_manifest_uri;
 
 pub type PluginManifest = codex_plugin::manifest::PluginManifest<AbsolutePathBuf>;

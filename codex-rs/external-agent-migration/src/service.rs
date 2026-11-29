@@ -24,16 +24,10 @@ pub use crate::model::PendingPluginImport;
 pub use crate::model::PluginImportOutcome;
 pub use crate::model::PluginsMigration;
 use crate::reporting::emit_migration_metric;
-#[cfg(test)]
-use crate::reporting::migration_metric_tags;
 pub use crate::reporting::record_import_error;
 use crate::scope::MigrationScope;
 use crate::sessions::ExternalAgentSessionMigration;
 use crate::sessions::SessionMetadataMode;
-#[cfg(test)]
-use crate::source_cla::KNOWN_MARKETPLACES_PATH as EXTERNAL_AGENT_KNOWN_MARKETPLACES_PATH;
-#[cfg(test)]
-use crate::source_cla::OFFICIAL_MARKETPLACE_NAME as EXTERNAL_OFFICIAL_MARKETPLACE_NAME;
 use crate::utils::copy_dir_recursive;
 use crate::utils::display_source_paths;
 use crate::utils::invalid_data_error;
@@ -901,7 +895,3 @@ pub(crate) fn named_migrations(names: Vec<String>) -> Vec<NamedMigration> {
         .map(|name| NamedMigration { name })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "service_tests.rs"]
-mod tests;

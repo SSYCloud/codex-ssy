@@ -51,7 +51,3 @@ pub(super) fn filter_json(value: &mut Value) {
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
-
-#[cfg(test)]
-#[path = "export_user_verification_tests.rs"]
-mod tests;

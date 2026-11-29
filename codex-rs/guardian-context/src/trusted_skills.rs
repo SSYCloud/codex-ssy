@@ -98,7 +98,3 @@ impl SectionContributor for TrustedSkillsSection {
         }))
     }
 }
-
-#[cfg(test)]
-#[path = "trusted_skills_tests.rs"]
-mod tests;

@@ -272,7 +272,7 @@ mod tests {
     use crossterm::event::KeyEventKind;
     use crossterm::event::KeyModifiers;
     use pretty_assertions::assert_eq;
-    use ratatui::Terminal;
+    
     use std::path::PathBuf;
 
     fn widget(error: Option<String>) -> TrustDirectoryWidget {

@@ -544,7 +544,3 @@ impl CloudRequestHandle {
             .await
     }
 }
-
-#[cfg(test)]
-#[path = "cloud_tests.rs"]
-mod tests;

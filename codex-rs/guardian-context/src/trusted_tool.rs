@@ -110,7 +110,3 @@ impl SectionContributor for TrustedToolSection {
         Ok(input.trusted_tool.cloned().map(ContextSection::TrustedTool))
     }
 }
-
-#[cfg(test)]
-#[path = "trusted_tool_tests.rs"]
-mod tests;

@@ -42,8 +42,6 @@ use codex_protocol::turn_input::TurnInputRequest;
 use codex_protocol::turn_input::TurnInputSubmission;
 use codex_protocol::turn_input::TurnStartOptions;
 
-#[cfg(test)]
-use crate::session::completed_session_loop_termination;
 
 /// Start an interactive sub-Codex thread and return its runtime and IO channels.
 ///

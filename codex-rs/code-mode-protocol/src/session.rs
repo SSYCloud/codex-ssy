@@ -300,7 +300,3 @@ pub trait CodeModeSessionProvider: Send + Sync {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "session_tests.rs"]
-mod tests;

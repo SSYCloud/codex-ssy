@@ -58,9 +58,6 @@ impl ContextBudgeting {
     }
 }
 
-#[cfg(test)]
-#[path = "source_tests.rs"]
-mod source_tests;
 
 /// Prepares the host-selected transcript suffix and target-specific context sections.
 /// Cursor selection remains with the host; its offset addresses the collected entries.

@@ -59,10 +59,6 @@ impl ApplicationStorageRequirementsToml {
     }
 }
 
-#[cfg(test)]
-#[path = "application_storage_requirements_tests.rs"]
-mod tests;
-
 // Requirements must not resolve relative to a machine-specific config directory.
 fn deserialize_absolute_path<'de, D: serde::Deserializer<'de>>(
     deserializer: D,

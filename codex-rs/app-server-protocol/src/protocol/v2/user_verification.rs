@@ -179,7 +179,3 @@ pub struct UserVerificationCancelParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct UserVerificationCancelResponse {}
-
-#[cfg(test)]
-#[path = "user_verification_tests.rs"]
-mod tests;

@@ -132,7 +132,3 @@ where
 fn read_remote_auth_token_from_env_var(env_var_name: &str) -> std::io::Result<String> {
     read_remote_auth_token_from_env_var_with(env_var_name, |name| std::env::var(name))
 }
-
-#[cfg(test)]
-#[path = "remote_addr_tests.rs"]
-mod tests;

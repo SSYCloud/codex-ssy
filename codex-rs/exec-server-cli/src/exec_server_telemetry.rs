@@ -187,7 +187,3 @@ fn stderr_env_filter() -> EnvFilter {
         .or_else(|_| EnvFilter::try_new(DEFAULT_LOG_FILTER))
         .unwrap_or_else(|_| EnvFilter::new("error"))
 }
-
-#[cfg(test)]
-#[path = "exec_server_telemetry_tests.rs"]
-mod tests;

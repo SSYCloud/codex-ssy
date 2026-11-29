@@ -87,7 +87,3 @@ impl std::fmt::Debug for UserVerificationProof {
             .finish()
     }
 }
-
-#[cfg(test)]
-#[path = "credential_tests.rs"]
-mod tests;

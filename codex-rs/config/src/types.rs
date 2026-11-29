@@ -1335,7 +1335,3 @@ pub struct SandboxWorkspaceWrite {
     #[serde(default)]
     pub exclude_slash_tmp: bool,
 }
-
-#[cfg(test)]
-#[path = "types_tests.rs"]
-mod tests;

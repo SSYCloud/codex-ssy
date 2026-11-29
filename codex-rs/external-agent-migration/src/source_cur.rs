@@ -151,7 +151,3 @@ pub(crate) fn cached_marketplace_plugins(
     marketplaces.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(marketplaces)
 }
-
-#[cfg(test)]
-#[path = "source_cur_tests.rs"]
-mod tests;

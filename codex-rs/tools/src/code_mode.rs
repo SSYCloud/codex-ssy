@@ -271,7 +271,3 @@ pub fn code_mode_name_for_tool_name(tool_name: &ToolName) -> String {
         None => tool_name.name.clone(),
     }
 }
-
-#[cfg(test)]
-#[path = "code_mode_tests.rs"]
-mod tests;

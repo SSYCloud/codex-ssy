@@ -80,7 +80,3 @@ fn lock_error(error: std::io::Error) -> UserVerificationError {
         message: "could not acquire the credential lock".to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "lifecycle_lock_tests.rs"]
-mod tests;

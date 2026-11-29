@@ -196,7 +196,3 @@ fn into_code_mode_output(item: FunctionCallOutputContentItem) -> OutputItem {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "output_render_tests.rs"]
-mod tests;

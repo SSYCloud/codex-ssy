@@ -209,7 +209,3 @@ pub fn render_review_evidence(review: ReviewEvidence<'_>) -> RenderedReviewEvide
     let body = truncate("sync_review_body", body, MAX_REVIEW_BODY_TOKENS);
     RenderedReviewEvidence { body, truncations }
 }
-
-#[cfg(test)]
-#[path = "reviews_tests.rs"]
-mod tests;

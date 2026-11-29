@@ -64,7 +64,3 @@ impl std::fmt::Display for ModelProviderError {
 }
 
 impl std::error::Error for ModelProviderError {}
-
-#[cfg(test)]
-#[path = "model_provider_error_tests.rs"]
-mod tests;

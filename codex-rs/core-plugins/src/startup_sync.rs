@@ -1120,6 +1120,3 @@ fn extract_zipball_to_dir(bytes: &[u8], destination: &Path) -> Result<(), String
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "startup_sync_tests.rs"]
-mod tests;

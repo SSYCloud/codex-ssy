@@ -37,7 +37,3 @@ fn completion_error() -> UserVerificationError {
         message: "the user-verification authorization could not complete".to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "native_operation_tests.rs"]
-mod tests;

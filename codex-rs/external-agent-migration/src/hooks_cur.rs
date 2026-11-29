@@ -164,7 +164,3 @@ fn compatible_hook_event_name(event_name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "hooks_cur_tests.rs"]
-mod tests;

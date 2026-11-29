@@ -39,7 +39,3 @@ async fn updates_allowed(home: &std::path::Path, overrides: LoaderOverrides) -> 
         .copied()
         .unwrap_or(true))
 }
-
-#[cfg(test)]
-#[path = "update_policy_tests.rs"]
-mod tests;

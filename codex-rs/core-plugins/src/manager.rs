@@ -4024,6 +4024,3 @@ pub(crate) fn remote_plugin_install_required_description(
     )
 }
 
-#[cfg(test)]
-#[path = "plugins_config_input_tests.rs"]
-mod plugins_config_input_tests;

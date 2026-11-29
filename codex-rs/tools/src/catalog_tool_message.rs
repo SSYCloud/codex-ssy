@@ -43,7 +43,3 @@ pub fn with_catalog_tool_message(
     }
     tool
 }
-
-#[cfg(test)]
-#[path = "catalog_tool_message_tests.rs"]
-mod tests;

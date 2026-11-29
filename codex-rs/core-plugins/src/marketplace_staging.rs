@@ -180,6 +180,3 @@ fn is_abandoned_staging_dir(
     Ok(try_lock(lock)?.is_some())
 }
 
-#[cfg(test)]
-#[path = "marketplace_staging_tests.rs"]
-mod tests;

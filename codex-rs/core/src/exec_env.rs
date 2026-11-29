@@ -1,8 +1,6 @@
 pub use codex_apply_patch::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
-#[cfg(test)]
-use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::shell_environment;

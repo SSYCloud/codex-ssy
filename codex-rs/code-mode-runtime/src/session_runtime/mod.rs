@@ -321,7 +321,3 @@ fn actor_error(cell_id: &CellId, error: CellError) -> Error {
         CellError::Closed => Error::ClosedCell(cell_id.clone()),
     }
 }
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

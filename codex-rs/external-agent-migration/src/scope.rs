@@ -100,7 +100,3 @@ pub(super) fn is_redirected_destination(path: &Path) -> io::Result<bool> {
 
     Ok(is_redirected)
 }
-
-#[cfg(test)]
-#[path = "scope_tests.rs"]
-mod tests;

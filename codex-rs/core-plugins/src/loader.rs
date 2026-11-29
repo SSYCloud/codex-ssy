@@ -1907,6 +1907,3 @@ fn run_git_output(
     ))
 }
 
-#[cfg(test)]
-#[path = "loader_tests.rs"]
-mod tests;

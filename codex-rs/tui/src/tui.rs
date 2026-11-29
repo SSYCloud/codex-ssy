@@ -126,14 +126,14 @@ impl Drop for Tui {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
+    
 
-    use super::clear_for_viewport_change;
+    
     use super::should_emit_notification;
-    use crate::custom_terminal::Terminal as CustomTerminal;
+    
     use codex_config::types::NotificationCondition;
-    use ratatui::layout::Position;
-    use ratatui::layout::Rect;
+    
+    
     use ratatui::text::Line;
 
     #[test]
