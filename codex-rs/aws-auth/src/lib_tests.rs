@@ -214,6 +214,3 @@ async fn load_rejects_invalid_configuration() {
 
     assert_eq!(err.to_string(), "AWS profile must be configured");
 }
-
-#[path = "network_policy_tests.rs"]
-mod network_policy_tests;

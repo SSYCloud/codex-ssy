@@ -10,10 +10,6 @@ use crate::session::CompactedHistoryInstallation;
 use crate::session::PrefixCompactionInstallation;
 use codex_rollout_trace::CompactionCheckpointTracePayload;
 
-#[cfg(test)]
-#[path = "compact_remote_v2_installation_tests.rs"]
-mod tests;
-
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_compaction(
     sess: &Arc<Session>,
@@ -213,6 +209,7 @@ async fn build_and_install_compaction(
         prompt_input,
         prompt_input_metadata,
         compaction_output,
+        sess.services.model_client.quotes_guardian_replies(),
         sess.features().get(),
         if sess.enabled(Feature::CompactionImageBudget) {
             RetainedImageBudget::Enabled

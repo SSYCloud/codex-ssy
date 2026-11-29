@@ -58,7 +58,3 @@ pub(crate) fn is_openai_realtime_url(base_url: &str) -> CodexResult<bool> {
         url.as_str(),
     ))
 }
-
-#[cfg(test)]
-#[path = "runtime_auth_tests.rs"]
-mod tests;

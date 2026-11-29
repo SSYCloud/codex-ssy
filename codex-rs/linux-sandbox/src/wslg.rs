@@ -60,7 +60,4 @@ fn mount_identity<'a>(mountinfo: &'a str, path: &str) -> io::Result<Option<(&'a 
     }
     Ok(identity)
 }
-
-#[cfg(test)]
-#[path = "wslg_tests.rs"]
-mod tests;
+tests;

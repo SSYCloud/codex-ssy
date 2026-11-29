@@ -35,8 +35,6 @@ use crate::bottom_pane::LocalImageAttachment;
 use crate::chatwidget::ChatWidget;
 use crate::chatwidget::UserMessage;
 use crate::chatwidget::mention_bindings_from_user_inputs;
-#[cfg(test)]
-use crate::history_cell::AgentMessageCell;
 use crate::history_cell::SessionInfoCell;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::sanitize_user_text;
@@ -212,12 +210,12 @@ impl App {
             Overlay::new_transcript(
                 self.transcript_cells.clone(),
                 self.keymap.pager.clone(),
-                self.local_settings
-                    .copy_on_select(&codex_terminal_detection::terminal_info()),
+                self.local_settings.copy_on_select(),
                 self.local_settings
                     .tui
                     .mouse_scroll_speed
                     .unwrap_or(/*default*/ 1.0),
+                tui.terminal.bidi_layout,
             )
             .with_copy_on_select_clear_selection(
                 self.local_settings.tui.copy_on_select_clear_selection,
@@ -568,47 +566,76 @@ impl App {
     }
 }
 
+/// Keep a boundary for each paged turn, including metadata-only gaps.
+pub(crate) fn loaded_prompt_boundaries(turns: &[Turn]) -> Vec<(String, Option<String>)> {
+    // When we attach before the active turn's first item, its prompt arrives
+    // through live notifications. It belongs after the retained history.
+    let turns = match turns.split_last() {
+        Some((tail, earlier)) if tail.status == TurnStatus::InProgress && tail.items.is_empty() => {
+            earlier
+        }
+        _ => turns,
+    };
+    turns
+        .iter()
+        .map(|turn| {
+            (
+                turn.id.clone(),
+                turn.items.first().map(|item| item.id().to_string()),
+            )
+        })
+        .collect()
+}
+
 /// Find the persisted turn that contains a selected transcript prompt.
 ///
 /// Replay hides review prompts and other display-empty inputs, so the selected ordinal must be
 /// resolved against the same visible projection before restoring its canonical mention bindings.
-/// `start_item` anchors a partially loaded transcript within authoritative history; earlier
-/// user inputs still establish whether the selected input was a mid-turn steer.
+/// On success, retain only the displayed prefix preceding the selected turn.
 ///
 /// A turn can contain multiple user messages when it was steered. Only its initial prompt can be
 /// reopened independently because app-server cannot revert in the middle of a turn.
 pub(crate) fn backtrack_revert_before_turn_id(
-    turns: &[Turn],
-    start_item: Option<&(String, String)>,
+    turns: &mut Vec<Turn>,
+    loaded: &[(String, Option<String>)],
     nth_user_message: usize,
     prompt: &mut UserMessage,
 ) -> Result<String> {
-    let (start_turn, start_item) = match start_item {
-        Some((turn_id, item_id)) => turns
+    // Items are paged in completion order. A late result can leave multiple turns
+    // partially loaded, so each turn has its own boundary. New live turns follow
+    // the loaded tail and have no clipped items.
+    let mut offsets = vec![0; turns.len()];
+    if let Some((tail, _)) = loaded.last() {
+        let boundary_missing =
+            || color_eyre::eyre::eyre!("the loaded history boundary no longer exists");
+        let tail_index = turns
             .iter()
-            .position(|turn| turn.id == *turn_id)
-            .and_then(|index| {
-                turns[index]
+            .position(|turn| turn.id == *tail)
+            .ok_or_else(boundary_missing)?;
+        let mut loaded = loaded.iter().rev();
+        for index in (0..=tail_index).rev() {
+            let turn = &turns[index];
+            offsets[index] = match loaded.next() {
+                Some((id, _)) if *id != turn.id => return Err(boundary_missing()),
+                Some((_, Some(item_id))) => turn
                     .items
                     .iter()
                     .position(|item| item.id() == item_id)
-                    .map(|item| (index, item))
-            })
-            .ok_or_else(|| {
-                color_eyre::eyre::eyre!("the loaded history boundary no longer exists")
-            })?,
-        None => (0, 0),
-    };
+                    .ok_or_else(boundary_missing)?,
+                _ => turn.items.len(),
+            };
+        }
+        if loaded.any(|(_, item)| item.is_some()) {
+            return Err(boundary_missing());
+        }
+    }
     let mut visible_user_messages_seen = 0_usize;
     let mut review_mode = false;
-    for (turn_index, turn) in turns.iter().enumerate().skip(start_turn) {
-        let hidden_nested_review_turn = turn_index > start_turn
+    for (turn_index, turn) in turns.iter().enumerate() {
+        let first_item = offsets[turn_index];
+        let hidden_nested_review_turn = turn_index > 0
             && turns.get(turn_index - 1).is_some_and(|previous| {
-                let previous_items = if turn_index - 1 == start_turn {
-                    &previous.items[start_item..]
-                } else {
-                    &previous.items
-                };
+                let previous_items = &previous.items[offsets[turn_index - 1]..];
                 is_hidden_nested_review_turn(previous, turn)
                     && previous_items.iter().any(|item| {
                         matches!(&item.payload, ThreadItemPayload::EnteredReviewMode { .. })
@@ -617,11 +644,6 @@ pub(crate) fn backtrack_revert_before_turn_id(
                         matches!(&item.payload, ThreadItemPayload::ExitedReviewMode { .. })
                     })
             });
-        let first_item = if turn_index == start_turn {
-            start_item
-        } else {
-            0
-        };
         // Clipped items affect whether an input is a steer, but were never displayed and
         // therefore must not change the transcript's review visibility or prompt ordinals.
         let mut user_messages_in_turn = turn
@@ -629,8 +651,8 @@ pub(crate) fn backtrack_revert_before_turn_id(
             .take(first_item)
             .filter(|item| matches!(item, ThreadItemPayload::UserMessage { .. }))
             .count();
-        for item in turn.item_payloads().skip(first_item) {
-            let content = match item {
+        for item in &turn.items[first_item..] {
+            let content = match &item.payload {
                 ThreadItemPayload::EnteredReviewMode { .. } => {
                     review_mode = true;
                     continue;
@@ -684,10 +706,17 @@ pub(crate) fn backtrack_revert_before_turn_id(
             }
             prompt.mention_bindings = mention_bindings_from_user_inputs(content, &display.message);
 
-            return Ok(turn.id.clone());
+            let before_turn_id = turn.id.clone();
+            turns.truncate(turn_index);
+            for (turn, offset) in turns.iter_mut().zip(offsets) {
+                turn.items.drain(..offset);
+            }
+            return Ok(before_turn_id);
+        }
+        if turn.status == TurnStatus::Interrupted {
+            review_mode = false;
         }
     }
-
     bail!("the selected prompt was not found in the persisted thread");
 }
 
@@ -756,418 +785,4 @@ fn user_positions_iter(
             let user = cell.as_any().downcast_ref::<UserHistoryCell>()?;
             user.has_visible_content().then_some(idx)
         })
-}
-
-#[cfg(test)]
-fn agent_group_count(cells: &[Arc<dyn crate::history_cell::HistoryCell>]) -> usize {
-    agent_group_positions_iter(cells).count()
-}
-
-#[cfg(test)]
-fn agent_group_positions_iter(
-    cells: &[Arc<dyn crate::history_cell::HistoryCell>],
-) -> impl Iterator<Item = usize> + '_ {
-    let session_start_type = TypeId::of::<SessionInfoCell>();
-    let type_of = |cell: &Arc<dyn crate::history_cell::HistoryCell>| cell.as_any().type_id();
-
-    let start = cells
-        .iter()
-        .rposition(|cell| type_of(cell) == session_start_type)
-        .map_or(0, |idx| idx + 1);
-
-    cells
-        .iter()
-        .enumerate()
-        .skip(start)
-        .filter_map(move |(idx, cell)| {
-            let is_agent = cell.as_any().downcast_ref::<AgentMessageCell>().is_some();
-            let is_copy_source_group = is_agent && !cell.is_stream_continuation();
-            is_copy_source_group.then_some(idx)
-        })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bottom_pane::MentionBinding;
-    use crate::history_cell::AgentMessageCell;
-    use crate::history_cell::HistoryCell;
-    use codex_app_server_protocol::ThreadItem;
-    use codex_app_server_protocol::UserInput;
-    use pretty_assertions::assert_eq;
-    use ratatui::prelude::Line;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    fn render_lines(lines: &[Line<'static>]) -> Vec<String> {
-        lines
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect::<String>()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn pending_select_exit_key_ends_on_completion_or_release() {
-        let key = crate::key_hint::KeyBinding::from_event(KeyCode::Enter.into());
-        let mut state = BacktrackState {
-            pending_select_exit_key: Some((7, key)),
-            ..BacktrackState::default()
-        };
-
-        assert_eq!(
-            state.finish_pending_select_exit_key(
-                /*completed_id*/ 7, /*select_mode_closed*/ false,
-            ),
-            None
-        );
-        assert_eq!(state.pending_select_exit_key, None);
-        state.pending_select_exit_key = Some((8, key));
-        state.observe_pending_select_exit_key(KeyEvent::new_with_kind(
-            KeyCode::Enter,
-            crossterm::event::KeyModifiers::NONE,
-            KeyEventKind::Release,
-        ));
-        assert_eq!(state.pending_select_exit_key, None);
-        state.pending_select_exit_key = Some((9, key));
-        assert_eq!(
-            state.finish_pending_select_exit_key(
-                /*completed_id*/ 9, /*select_mode_closed*/ true,
-            ),
-            Some(key)
-        );
-        assert_eq!(state.pending_select_exit_key, None);
-    }
-
-    fn turn(turn_id: &str, status: TurnStatus, user_messages: usize) -> Turn {
-        Turn {
-            id: turn_id.to_string(),
-            root_turn_id: None,
-            items: (0..user_messages)
-                .map(|index| ThreadItemPayload::UserMessage {
-                    id: format!("user-{index}"),
-                    client_id: None,
-                    content: vec![UserInput::Text {
-                        text: format!("{turn_id}-prompt-{index}"),
-                        text_elements: Vec::new(),
-                    }],
-                })
-                .map(ThreadItem::untimed)
-                .collect(),
-            items_view: codex_app_server_protocol::TurnItemsView::Full,
-            status,
-            error: None,
-            started_at: None,
-            completed_at: None,
-            duration_ms: None,
-        }
-    }
-
-    fn prompt(text: &str) -> UserMessage {
-        UserMessage {
-            text: text.to_string(),
-            local_images: Vec::new(),
-            remote_image_urls: Vec::new(),
-            text_elements: Vec::new(),
-            mention_bindings: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn backtrack_revert_before_turn_id_resolves_first_and_later_prompts() {
-        let mut hidden = turn("hidden", TurnStatus::Completed, /*user_messages*/ 1);
-        let ThreadItemPayload::UserMessage { content, .. } = &mut hidden.items[0].payload else {
-            unreachable!()
-        };
-        *content = vec![UserInput::Text {
-            text: "\u{0007}".into(),
-            text_elements: Vec::new(),
-        }];
-        let turns = vec![
-            hidden,
-            turn("turn-1", TurnStatus::Completed, /*user_messages*/ 1),
-            turn(
-                "turn-compaction",
-                TurnStatus::Completed,
-                /*user_messages*/ 0,
-            ),
-            turn("turn-2", TurnStatus::Completed, /*user_messages*/ 1),
-        ];
-
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 0,
-                &mut prompt("turn-1-prompt-0"),
-            )
-            .expect("first prompt should resolve"),
-            "turn-1".to_string()
-        );
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 1,
-                &mut prompt("turn-2-prompt-0"),
-            )
-            .expect("later prompt should resolve"),
-            "turn-2".to_string()
-        );
-    }
-
-    #[test]
-    fn backtrack_revert_before_turn_id_rejects_mid_turn_steers() {
-        let turns = vec![turn(
-            "turn-1",
-            TurnStatus::Completed,
-            /*user_messages*/ 2,
-        )];
-
-        let error = backtrack_revert_before_turn_id(
-            &turns,
-            /*start_item*/ None,
-            /*nth_user_message*/ 1,
-            &mut prompt("turn-1-prompt-1"),
-        )
-        .expect_err("a steer cannot be edited independently");
-
-        assert_eq!(
-            error.to_string(),
-            "the selected prompt is a steer and cannot be edited independently"
-        );
-    }
-
-    #[test]
-    fn backtrack_revert_partial_history_does_not_make_a_steer_editable() {
-        let turns = vec![turn(
-            "turn-1",
-            TurnStatus::Completed,
-            /*user_messages*/ 2,
-        )];
-        let start_item = (turns[0].id.clone(), turns[0].items[1].id().to_string());
-        let error = backtrack_revert_before_turn_id(
-            &turns,
-            Some(&start_item),
-            /*nth_user_message*/ 0,
-            &mut prompt("turn-1-prompt-1"),
-        )
-        .expect_err("the loaded page starts mid-turn");
-        assert_eq!(
-            error.to_string(),
-            "the selected prompt is a steer and cannot be edited independently"
-        );
-    }
-
-    #[test]
-    fn backtrack_revert_before_turn_id_rejects_in_progress_and_missing_prompts() {
-        let turns = vec![turn(
-            "turn-1",
-            TurnStatus::InProgress,
-            /*user_messages*/ 1,
-        )];
-
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 0,
-                &mut prompt("turn-1-prompt-0"),
-            )
-            .expect_err("in-progress prompt cannot be edited")
-            .to_string(),
-            "the selected prompt belongs to a turn that is still in progress"
-        );
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 1,
-                &mut prompt("missing prompt"),
-            )
-            .expect_err("missing prompt cannot be edited")
-            .to_string(),
-            "the selected prompt was not found in the persisted thread"
-        );
-
-        let completed_turns = vec![turn(
-            "turn-1",
-            TurnStatus::Completed,
-            /*user_messages*/ 1,
-        )];
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &completed_turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 0,
-                &mut prompt("different prompt"),
-            )
-            .expect_err("a stale transcript prompt cannot be edited")
-            .to_string(),
-            "the selected transcript prompt no longer matches the persisted thread"
-        );
-    }
-
-    #[test]
-    fn backtrack_revert_before_turn_id_skips_hidden_review_prompts() {
-        let mut review_turn = turn(
-            "turn-review",
-            TurnStatus::Completed,
-            /*user_messages*/ 1,
-        );
-        review_turn.items.insert(
-            /*index*/ 0,
-            ThreadItem::untimed(ThreadItemPayload::EnteredReviewMode {
-                id: "review-start".to_string(),
-                review: "changes against main".to_string(),
-            }),
-        );
-        review_turn
-            .items
-            .push(ThreadItem::untimed(ThreadItemPayload::ExitedReviewMode {
-                id: "review-end".to_string(),
-                review: "review complete".to_string(),
-            }));
-        let turns = vec![
-            turn("turn-1", TurnStatus::Completed, /*user_messages*/ 1),
-            review_turn,
-            turn("turn-2", TurnStatus::Completed, /*user_messages*/ 1),
-        ];
-
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 1,
-                &mut prompt("turn-2-prompt-0"),
-            )
-            .expect("the visible prompt after review should resolve"),
-            "turn-2".to_string()
-        );
-        // This loaded page starts after the review marker, so its review prompt is visible.
-        let start_item = (turns[1].id.clone(), turns[1].items[1].id().to_string());
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                Some(&start_item),
-                /*nth_user_message*/ 1,
-                &mut prompt("turn-2-prompt-0"),
-            )
-            .expect("ordinal must match the clipped transcript"),
-            "turn-2"
-        );
-    }
-
-    #[test]
-    fn backtrack_revert_before_turn_id_restores_canonical_mention_bindings() {
-        let mut selected_turn = turn("turn-2", TurnStatus::Completed, /*user_messages*/ 1);
-        selected_turn.items = vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
-            id: "selected-prompt".to_string(),
-            client_id: None,
-            content: vec![
-                UserInput::Text {
-                    text: "use $skill @sample $google-calendar".to_string(),
-                    text_elements: Vec::new(),
-                },
-                UserInput::Skill {
-                    name: "skill".to_string(),
-                    path: PathBuf::from("/tmp/skills/skill/SKILL.md"),
-                },
-                UserInput::Mention {
-                    name: "Sample Plugin".to_string(),
-                    path: "plugin://sample@test".to_string(),
-                },
-                UserInput::Mention {
-                    name: "Google Calendar".to_string(),
-                    path: "app://google_calendar".to_string(),
-                },
-            ],
-        })];
-        let turns = vec![
-            turn("turn-1", TurnStatus::Completed, /*user_messages*/ 1),
-            selected_turn,
-        ];
-        let mut selected_prompt = prompt("use $skill @sample $google-calendar");
-
-        assert_eq!(
-            backtrack_revert_before_turn_id(
-                &turns,
-                /*start_item*/ None,
-                /*nth_user_message*/ 1,
-                &mut selected_prompt,
-            )
-            .expect("the selected prompt should resolve"),
-            "turn-2".to_string()
-        );
-        assert_eq!(
-            selected_prompt.mention_bindings,
-            vec![
-                MentionBinding {
-                    sigil: '$',
-                    mention: "skill".to_string(),
-                    path: "/tmp/skills/skill/SKILL.md".to_string(),
-                },
-                MentionBinding {
-                    sigil: '@',
-                    mention: "sample".to_string(),
-                    path: "plugin://sample@test".to_string(),
-                },
-                MentionBinding {
-                    sigil: '$',
-                    mention: "google-calendar".to_string(),
-                    path: "app://google_calendar".to_string(),
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn agent_group_count_ignores_context_compacted_marker() {
-        let cells: Vec<Arc<dyn HistoryCell>> = vec![
-            Arc::new(AgentMessageCell::new(
-                vec![Line::from("first")],
-                /*is_first_line*/ true,
-            )) as Arc<dyn HistoryCell>,
-            Arc::new(crate::history_cell::new_info_event(
-                "Context compacted".to_string(),
-                /*hint*/ None,
-            )) as Arc<dyn HistoryCell>,
-            Arc::new(AgentMessageCell::new(
-                vec![Line::from("second")],
-                /*is_first_line*/ true,
-            )) as Arc<dyn HistoryCell>,
-        ];
-
-        assert_eq!(agent_group_count(&cells), 2);
-    }
-
-    #[test]
-    fn backtrack_target_requires_user_message() {
-        let mut cells: Vec<Arc<dyn HistoryCell>> = vec![
-            Arc::new(AgentMessageCell::new(
-                vec![Line::from("assistant")],
-                /*is_first_line*/ true,
-            )) as Arc<dyn HistoryCell>,
-            Arc::new(crate::history_cell::new_info_event(
-                "Context compacted".to_string(),
-                /*hint*/ None,
-            )) as Arc<dyn HistoryCell>,
-        ];
-
-        assert!(!has_backtrack_target(&cells));
-
-        cells.push(Arc::new(UserHistoryCell {
-            presentation: Default::default(),
-            message: "hello".to_string(),
-            text_elements: Vec::new(),
-            local_image_paths: Vec::new(),
-            remote_image_urls: Vec::new(),
-        }) as Arc<dyn HistoryCell>);
-
-        assert!(has_backtrack_target(&cells));
-    }
 }

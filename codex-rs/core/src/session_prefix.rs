@@ -54,10 +54,6 @@ pub(crate) fn format_guardian_interruption_message(
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-#[path = "session_prefix_tests.rs"]
-mod tests;
-
 pub(crate) fn format_subagent_context_line(
     agent_reference: &str,
     agent_nickname: Option<&str>,

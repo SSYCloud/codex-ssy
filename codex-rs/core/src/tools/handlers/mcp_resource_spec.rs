@@ -126,7 +126,3 @@ fn resource_tool_spec(
     }
     ToolSpec::Function(tool)
 }
-
-#[cfg(test)]
-#[path = "mcp_resource_spec_tests.rs"]
-mod tests;

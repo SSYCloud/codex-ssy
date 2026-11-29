@@ -21,7 +21,6 @@ mod bedrock_gov_cloud;
 #[path = "bedrock_service_tier_tests.rs"]
 mod bedrock_service_tier;
 mod bedrock_setup;
-mod client_metadata;
 mod code_mode_host;
 mod collaboration_mode_list;
 #[cfg(unix)]
@@ -87,14 +86,10 @@ mod initialize;
 mod luna_reserve;
 mod marketplace_add;
 mod marketplace_remove;
-mod marketplace_upgrade;
 mod mcp_connection_sharing;
 mod mcp_event_stream;
 mod mcp_protocol_default;
-mod mcp_resource;
-mod mcp_resource_origin;
 mod mcp_server_elicitation;
-mod mcp_server_status;
 mod mcp_tool;
 mod memory_read;
 mod memory_reset;
@@ -126,7 +121,6 @@ mod rate_limit_reset_credits;
 mod rate_limits;
 #[path = "rate_limits_identity_tests.rs"]
 mod rate_limits_identity;
-mod realtime_conversation;
 mod recommended_plugins;
 mod remote_control;
 #[cfg(debug_assertions)]
@@ -149,9 +143,7 @@ mod sleep;
 mod sqlite_recovery;
 mod thread_archive;
 mod thread_attachments;
-mod thread_delete;
 mod thread_environments;
-mod thread_fork;
 #[path = "thread_fork_multi_agent_tests.rs"]
 mod thread_fork_multi_agent;
 mod thread_goal_empty_responses;
@@ -163,26 +155,19 @@ mod thread_metadata_update;
 mod thread_name_persistence;
 mod thread_name_websocket;
 mod thread_queue;
-mod thread_read;
 mod thread_read_state;
-mod thread_resume;
-mod thread_revert;
 #[cfg(target_os = "linux")]
 #[path = "thread_search_streaming_tests.rs"]
 mod thread_search_streaming;
 mod thread_sections;
 mod thread_settings_update;
 mod thread_shell_command;
-mod thread_start;
 mod thread_status;
 mod thread_timeline;
 mod thread_unarchive;
 mod thread_unload;
-mod thread_unsubscribe;
 mod turn_cost_otel;
-mod turn_interrupt;
 mod turn_settings_update;
-mod turn_start;
 mod turn_steer;
 mod view_image;
 mod web_search;

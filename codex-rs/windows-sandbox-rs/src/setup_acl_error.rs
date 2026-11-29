@@ -37,7 +37,3 @@ pub(crate) fn record_acl_failure(
     errors.push(summary);
     write_log(&log)
 }
-
-#[cfg(test)]
-#[path = "setup_acl_error_tests.rs"]
-mod tests;

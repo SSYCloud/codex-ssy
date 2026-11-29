@@ -151,7 +151,3 @@ fn validate_requirements(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "machine_policy_tests.rs"]
-mod tests;

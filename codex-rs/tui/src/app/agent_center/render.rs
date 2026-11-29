@@ -1,8 +1,9 @@
 //! Status tabs, task rows, the rename editor and details share a wide/narrow layout.
 
-use super::hints::hint_line;
 use super::*;
 use crate::bottom_pane::render_filled_tab_bar;
+use crate::footer_hint::Hint;
+use crate::footer_hint::shortcut;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::motion::LOADING_FRAME_INTERVAL;
 use crate::motion::loading_glyph_with_delay;
@@ -135,27 +136,53 @@ impl Renderable for AgentsOverviewView {
         let footer_hints = self.center_footer_hints();
         let mut state = self.state();
         state.row_hits.clear();
-        let filter_keys = if state.editing_metadata() {
-            String::new()
-        } else {
+        let header_active = self.hint_focus.is_active() && !state.help;
+        let filter_keys = if header_active && !state.editing_metadata() {
             self.center_filter_hint()
+        } else {
+            String::new()
         };
+        const DIRECTORY: &str = "Directory";
         let grouping = match state.grouping {
             AgentsOverviewGrouping::Project => "Project",
-            AgentsOverviewGrouping::Directory => "Directory",
+            AgentsOverviewGrouping::Directory => DIRECTORY,
             AgentsOverviewGrouping::Status => "Status",
             AgentsOverviewGrouping::Model => "Model",
         };
-        let group_key = self
+        let hint = self
             .agents_keymap
-            .primary_hint("toggle_grouping", &self.agents_keymap.toggle_grouping)
-            .map(ShortcutHint::display_label)
+            .primary_hint("toggle_grouping", &self.agents_keymap.toggle_grouping);
+        let key = hint
+            .map(|hint| format!("  {}", hint.display_label()))
             .unwrap_or_default();
+        let width = usize::from(inset(layout.header).width);
+        // Reserve the longest group and the configured hint even when parked. Cycling
+        // groups or moving focus should keep the title in place.
+        let label = |key_width| {
+            [
+                ("Agent command center", "  Group: "),
+                ("Command Center", "  by "),
+                ("Command Center", "  "),
+                ("Group:", " "),
+            ]
+            .into_iter()
+            .find(|(title, prefix)| {
+                title.width() + prefix.width() + DIRECTORY.width() + key_width <= width
+            })
+        };
+        let (title, mut group_label) = match label(key.width()).or_else(|| label(0)) {
+            Some((title, prefix)) => (title, format!("{prefix}{grouping}")),
+            None => (grouping, String::new()),
+        };
+        if header_active
+            && !state.task_actions_blocked()
+            && hint.is_some_and(|hint| self.editing_allows_hint(&state, hint))
+            && title.width() + group_label.width() + key.width() <= width
+        {
+            group_label.push_str(&key);
+        }
         line(
-            vec![
-                "Agent command center".bold(),
-                format!("  Group: {grouping}  {group_key}").dim(),
-            ],
+            vec![title.bold(), group_label.dim()],
             inset(layout.header),
             buf,
         );
@@ -173,8 +200,8 @@ impl Renderable for AgentsOverviewView {
             })
             .collect::<Vec<_>>();
         let mut tabs = inset(row(layout.header, /*offset*/ 1, /*height*/ 1));
-        let filter_hint = hint_line(&[(filter_keys, "filter".into())]);
-        if tabs.width >= 80 && filter_hint.width() > 0 {
+        if tabs.width >= 80 && !filter_keys.is_empty() {
+            let filter_hint = shortcut(&filter_keys, "filter");
             let hint_width = filter_hint.width() as u16;
             filter_hint.render(
                 Rect::new(tabs.right() - hint_width, tabs.y, hint_width, tabs.height),
@@ -281,7 +308,11 @@ impl Renderable for AgentsOverviewView {
         } else if let Some(notice) = notice.filter(|_| !state.help) {
             line(notice.dim(), footer, buf);
         } else {
-            line(hint_line(&footer_hints), footer, buf);
+            let hints = footer_hints
+                .into_iter()
+                .map(|(key, label)| Hint::key(key, label));
+            let row = self.hint_focus.render_row(hints, footer.width);
+            line(row.line, footer, buf);
         }
         let help = state.help;
         drop(state);

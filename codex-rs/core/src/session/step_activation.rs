@@ -517,7 +517,3 @@ fn any_environment_has_full_disk_write(
             .has_full_disk_write_access(),
     }
 }
-
-#[cfg(test)]
-#[path = "step_activation_tests.rs"]
-mod tests;

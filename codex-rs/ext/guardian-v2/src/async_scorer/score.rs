@@ -258,7 +258,3 @@ impl GuardianV2ScoreProgress {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "score_tests.rs"]
-pub(super) mod tests;

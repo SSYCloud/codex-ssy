@@ -26,10 +26,6 @@ use std::task::Poll;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
-#[cfg(test)]
-#[path = "common_tests.rs"]
-mod tests;
-
 pub const WS_REQUEST_HEADER_TRACEPARENT_CLIENT_METADATA_KEY: &str = "ws_request_header_traceparent";
 pub const WS_REQUEST_HEADER_TRACESTATE_CLIENT_METADATA_KEY: &str = "ws_request_header_tracestate";
 

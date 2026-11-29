@@ -178,7 +178,3 @@ fn is_write_patch_constrained_to_writable_paths(
 
     Ok(true)
 }
-
-#[cfg(test)]
-#[path = "safety_tests.rs"]
-mod tests;

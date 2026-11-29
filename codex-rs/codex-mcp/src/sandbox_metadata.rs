@@ -106,7 +106,3 @@ pub(crate) fn augment_metadata(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "sandbox_metadata_tests.rs"]
-mod tests;

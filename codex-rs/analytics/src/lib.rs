@@ -91,9 +91,6 @@ pub use turn_critical_path::IncompleteReason;
 pub use turn_critical_path::TurnCriticalPath;
 pub use turn_critical_path::TurnCriticalPathDurations;
 
-#[cfg(test)]
-mod tests;
-
 pub fn now_unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

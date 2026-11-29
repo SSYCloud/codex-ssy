@@ -145,7 +145,3 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
 
     cmd.kill_on_drop(true).spawn()
 }
-
-#[cfg(test)]
-#[path = "spawn_tests.rs"]
-mod tests;

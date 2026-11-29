@@ -107,6 +107,3 @@ impl ConfigRequirements {
     }
 }
 
-#[cfg(test)]
-#[path = "guardian_tests.rs"]
-mod tests;

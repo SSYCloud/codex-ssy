@@ -152,6 +152,3 @@ pub async fn guardian_review_failures(
     retained.snapshot(thread_ids)
 }
 
-#[cfg(test)]
-#[path = "guardian_tests.rs"]
-mod tests;

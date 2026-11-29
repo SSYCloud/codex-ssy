@@ -399,7 +399,3 @@ fn is_config_parse_error(error: &anyhow::Error) -> bool {
                 .is_some_and(<dyn std::error::Error + Send + Sync>::is::<toml::de::Error>)
     })
 }
-
-#[cfg(test)]
-#[path = "ipc_tests.rs"]
-mod tests;

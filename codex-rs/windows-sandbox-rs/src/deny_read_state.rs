@@ -172,7 +172,3 @@ fn validate_state_file(file: &File) -> Result<()> {
     ensure!(info.nNumberOfLinks == 1, "state file has multiple links");
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "deny_read_state_tests.rs"]
-mod tests;

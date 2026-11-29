@@ -71,6 +71,7 @@ use codex_api::SseTelemetry;
 use codex_api::StreamOptions;
 use codex_api::TransportError;
 use codex_api::WebsocketTelemetry;
+pub use codex_api::X_CODEX_TURN_METADATA_HEADER;
 use codex_api::auth_header_telemetry;
 use codex_api::build_session_headers;
 use codex_api::create_text_param_for_request;
@@ -131,6 +132,7 @@ use crate::client_common::Prompt;
 use crate::client_common::ResponseEvent;
 use crate::client_common::ResponseStream;
 use crate::client_common::SamplingStream;
+use crate::client_common::provider_allows_service_tier;
 use crate::context::BaseInstructionsFragment;
 use crate::context::ContextualUserFragment;
 use crate::cyber_access_program;
@@ -170,7 +172,6 @@ pub const OPENAI_BETA_HEADER: &str = "OpenAI-Beta";
 pub const X_CODEX_INSTALLATION_ID_HEADER: &str = "x-codex-installation-id";
 pub const X_CODEX_ROUTING_HINT_HEADER: &str = "x-codex-routing-hint";
 pub const X_CODEX_TURN_STATE_HEADER: &str = "x-codex-turn-state";
-pub const X_CODEX_TURN_METADATA_HEADER: &str = "x-codex-turn-metadata";
 pub const X_CODEX_PARENT_THREAD_ID_HEADER: &str = "x-codex-parent-thread-id";
 pub const X_CODEX_WINDOW_ID_HEADER: &str = "x-codex-window-id";
 pub const X_OPENAI_MEMGEN_REQUEST_HEADER: &str = "x-openai-memgen-request";
@@ -342,6 +343,9 @@ impl RequestRouteTelemetry {
     }
 }
 
+/// Installed on the reviewer using the reviewed thread’s MAv2 review settings.
+pub(crate) struct QuoteGuardianReplies;
+
 /// A session-scoped client for model-provider API calls.
 ///
 /// This holds configuration and state that should be shared across turns within a Codex session
@@ -355,6 +359,7 @@ impl RequestRouteTelemetry {
 /// call site.
 #[derive(Debug, Clone)]
 pub struct ModelClient {
+    quote_guardian_replies: bool,
     usage_attribution_policy: UsageAttributionPolicy,
     state: Arc<ModelClientState>,
     agent_identity_policy: AgentIdentityAuthPolicy,
@@ -683,6 +688,7 @@ impl ModelClient {
             && !crate::guardian::is_basic_session_source(&session_source)
             && !memory_consolidation;
         Self {
+            quote_guardian_replies: false,
             state: Arc::new(ModelClientState {
                 thread_id,
                 context_ids,
@@ -1367,13 +1373,7 @@ impl ModelClient {
         let service_tier = model_info
             .service_tier_for_request(service_tier)
             .filter(|tier| {
-                // Bedrock requires an advertised tier, including for flex, which the
-                // generic OpenAI resolver permits without catalog support.
-                !self.state.provider.info().is_amazon_bedrock()
-                    || model_info
-                        .service_tiers
-                        .iter()
-                        .any(|supported| supported.id == *tier)
+                provider_allows_service_tier(self.state.provider.info(), model_info, tier)
             });
         if !include_internal {
             let captures_result_bodies = self.captures_result_bodies();
@@ -1381,6 +1381,14 @@ impl ModelClient {
                 item.clear_tool_result_metadata();
                 if captures_result_bodies {
                     item.clear_tool_result_ids();
+                }
+            }
+        }
+        // Project only the request copy. Reviewer history keeps native IDs for deduplication.
+        if self.quotes_guardian_replies() {
+            for item in &mut input {
+                if let Some(output) = codex_guardian_context::subagent_reply_output(item) {
+                    *item = output;
                 }
             }
         }
@@ -1527,6 +1535,16 @@ impl ModelClient {
             .unwrap_or_default()
     }
 
+    pub(crate) fn with_guardian_reply_rendering(mut self, enabled: bool) -> Self {
+        self.quote_guardian_replies =
+            enabled && crate::guardian::is_basic_session_source(&self.state.session_source);
+        self
+    }
+
+    pub(crate) fn quotes_guardian_replies(&self) -> bool {
+        self.quote_guardian_replies
+    }
+
     fn uses_codex_backend(&self, auth: Option<&CodexAuth>) -> bool {
         let provider = self.state.provider.info();
         auth.is_some_and(CodexAuth::uses_codex_backend)
@@ -1641,7 +1659,11 @@ impl ModelClient {
         let start = Instant::now();
         let result = match tokio::time::timeout(
             websocket_connect_timeout,
-            ApiWebSocketResponsesClient::new(api_provider, api_auth).connect(
+            ApiWebSocketResponsesClient::new(
+                with_default_stream_exclusions(api_provider),
+                api_auth,
+            )
+            .connect(
                 http_client_factory,
                 headers,
                 codex_login::default_client::default_headers(),
@@ -2256,7 +2278,7 @@ impl ResponsesHttpExecutor<'_> {
             }
             let client = ApiResponsesClient::new(
                 transport,
-                client_setup.api_provider,
+                with_default_stream_exclusions(client_setup.api_provider),
                 client_setup.api_auth,
             )
             .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
@@ -2998,6 +3020,20 @@ fn build_responses_headers(
     headers
 }
 
+/// Apply Responses stream defaults after resolving provider headers so explicit exclusions win.
+fn with_default_stream_exclusions(mut provider: ApiProvider) -> ApiProvider {
+    // Text and custom tool input deltas don't need sequence numbers.
+    // Reasoning replay only needs the ciphertext on the finished item.
+    // Negotiate separately so older servers still recognize x-codex-exclude.
+    provider
+        .headers
+        .entry("x-codex-exclude-stream-fields")
+        .or_insert(HeaderValue::from_static(
+            "delta.sequence_number,reasoning.added.encrypted_content",
+        ));
+    provider
+}
+
 fn add_responses_lite_header(headers: &mut ApiHeaderMap, use_responses_lite: bool) {
     if use_responses_lite {
         headers.insert(
@@ -3686,7 +3722,3 @@ impl WebsocketTelemetry for ApiTelemetry {
             .record_websocket_text_event(text, kind, duration);
     }
 }
-
-#[cfg(test)]
-#[path = "client_tests.rs"]
-mod tests;

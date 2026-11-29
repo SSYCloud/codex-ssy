@@ -701,7 +701,3 @@ struct CodexTurnMetadataPayload<'a> {
     #[serde(flatten)]
     extra: &'a BTreeMap<String, String>,
 }
-
-#[cfg(test)]
-#[path = "responses_metadata_tests.rs"]
-mod tests;

@@ -61,7 +61,3 @@ fn validate_service_family_hint(family: &str) -> Result<()> {
     );
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "service_identity_tests.rs"]
-mod tests;

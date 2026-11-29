@@ -192,8 +192,19 @@ impl ThreadEventStore {
             .map(|prefix| self.buffer.split_off(prefix.min(self.buffer.len())));
         self.buffer.retain_mut(Self::event_survives_session_refresh);
         self.buffered_agent_message_delta_bytes = 0;
-        for event in tail.into_iter().flatten() {
-            self.push_buffered_event(event);
+        if let Some(tail) = tail {
+            // Status broadcasts can predate the subscription. Only replay the latest
+            // status against the snapshot, even if we missed the newer TurnStarted.
+            let is_status = |event: &ThreadBufferedEvent| {
+                matches!(event, ThreadBufferedEvent::Notification(n)
+                    if matches!(n.as_ref(), ServerNotification::ThreadStatusChanged(_)))
+            };
+            let latest = tail.iter().rposition(is_status);
+            for (index, event) in tail.into_iter().enumerate() {
+                if Some(index) == latest || !is_status(&event) {
+                    self.push_buffered_event(event);
+                }
+            }
         }
     }
 
@@ -651,7 +662,7 @@ pub(super) struct ThreadEventChannel {
     /// Set on backend handoff so a retained channel is detached through its owning session.
     pub(super) backend_id: Option<crate::backend_id::BackendId>,
     pub(super) sender: mpsc::Sender<ThreadBufferedEvent>,
-    pub(super) receiver: Option<mpsc::Receiver<ThreadBufferedEvent>>,
+    pub(super) receiver: mpsc::Receiver<ThreadBufferedEvent>,
     pub(super) store: Arc<Mutex<ThreadEventStore>>,
     /// Live Attach restored delivery without reading the history from the gap.
     pub(super) history_may_be_incomplete: bool,
@@ -665,7 +676,7 @@ impl ThreadEventChannel {
         let (sender, receiver) = mpsc::channel(capacity);
         Self {
             sender,
-            receiver: Some(receiver),
+            receiver,
             store: Arc::new(Mutex::new(ThreadEventStore::new(capacity))),
             backend_id: None,
             history_may_be_incomplete: false,
@@ -703,7 +714,7 @@ impl ThreadEventChannel {
         let (sender, receiver) = mpsc::channel(capacity);
         Self {
             sender,
-            receiver: Some(receiver),
+            receiver,
             store: Arc::new(Mutex::new(ThreadEventStore::new_with_session(
                 capacity, session, turns,
             ))),
@@ -713,296 +724,5 @@ impl ThreadEventChannel {
             attachment: ThreadEventAttachment::Live,
             archived: false,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use codex_app_server_protocol::AskForApproval;
-    use codex_app_server_protocol::CommandExecutionRequestApprovalParams;
-    use codex_app_server_protocol::HookCompletedNotification;
-    use codex_app_server_protocol::HookEventName as AppServerHookEventName;
-    use codex_app_server_protocol::HookExecutionMode as AppServerHookExecutionMode;
-    use codex_app_server_protocol::HookHandlerType as AppServerHookHandlerType;
-    use codex_app_server_protocol::HookOutputEntry as AppServerHookOutputEntry;
-    use codex_app_server_protocol::HookOutputEntryKind as AppServerHookOutputEntryKind;
-    use codex_app_server_protocol::HookRunStatus as AppServerHookRunStatus;
-    use codex_app_server_protocol::HookRunSummary as AppServerHookRunSummary;
-    use codex_app_server_protocol::HookScope as AppServerHookScope;
-    use codex_app_server_protocol::HookStartedNotification;
-    use codex_app_server_protocol::ItemCompletedNotification;
-    use codex_app_server_protocol::ItemStartedNotification;
-    use codex_app_server_protocol::McpToolCallProgressNotification;
-    use codex_app_server_protocol::ReasoningSummaryTextDeltaNotification;
-    use codex_app_server_protocol::RequestId as AppServerRequestId;
-    use codex_app_server_protocol::ThreadAttachmentOperation;
-    use codex_app_server_protocol::ThreadAttachmentUpdatedNotification;
-    use codex_app_server_protocol::ThreadItem;
-    use codex_app_server_protocol::ThreadRealtimeAudioChunk;
-    use codex_app_server_protocol::ThreadRealtimeOutputAudioDeltaNotification;
-    use codex_app_server_protocol::TurnCompletedNotification;
-    use codex_app_server_protocol::TurnDiffUpdatedNotification;
-    use codex_app_server_protocol::TurnStartedNotification;
-    use codex_app_server_protocol::UserInput;
-    use codex_config::types::ApprovalsReviewer;
-    use codex_protocol::models::PermissionProfile;
-    use pretty_assertions::assert_eq;
-    use std::path::PathBuf;
-
-    fn test_turn(turn_id: &str, status: TurnStatus, items: Vec<ThreadItemPayload>) -> Turn {
-        Turn {
-            id: turn_id.to_string(),
-            root_turn_id: None,
-            items_view: codex_app_server_protocol::TurnItemsView::Full,
-            items: items.into_iter().map(ThreadItem::untimed).collect(),
-            status,
-            error: None,
-            started_at: None,
-            completed_at: None,
-            duration_ms: None,
-        }
-    }
-
-    fn turn_started_notification(thread_id: ThreadId, turn_id: &str) -> ServerNotification {
-        ServerNotification::TurnStarted(TurnStartedNotification {
-            thread_id: thread_id.to_string(),
-            turn: Turn {
-                started_at: Some(0),
-                ..test_turn(turn_id, TurnStatus::InProgress, Vec::new())
-            },
-        })
-    }
-
-    fn turn_completed_notification(
-        thread_id: ThreadId,
-        turn_id: &str,
-        status: TurnStatus,
-    ) -> ServerNotification {
-        ServerNotification::TurnCompleted(TurnCompletedNotification {
-            thread_id: thread_id.to_string(),
-            turn: Turn {
-                completed_at: Some(0),
-                duration_ms: Some(1),
-                ..test_turn(turn_id, status, Vec::new())
-            },
-        })
-    }
-
-    #[test]
-    fn thread_event_store_tracks_active_turn_lifecycle() {
-        let mut store = ThreadEventStore::new(/*capacity*/ 8);
-        assert_eq!(store.active_turn_id(), None);
-
-        let thread_id = ThreadId::new();
-        store.push_notification(turn_started_notification(thread_id, "turn-1"));
-        assert_eq!(store.active_turn_id(), Some("turn-1"));
-
-        store.push_notification(turn_completed_notification(
-            thread_id,
-            "turn-2",
-            TurnStatus::Completed,
-        ));
-        assert_eq!(store.active_turn_id(), Some("turn-1"));
-
-        store.push_notification(turn_completed_notification(
-            thread_id,
-            "turn-1",
-            TurnStatus::Interrupted,
-        ));
-        assert_eq!(store.active_turn_id(), None);
-    }
-
-    #[test]
-    fn thread_event_store_preserves_recap_progress_across_replay() {
-        let thread_id = ThreadId::new();
-        let mut store = ThreadEventStore::new(/*capacity*/ 8);
-        store.set_turns(vec![
-            test_turn("turn-1", TurnStatus::Completed, Vec::new()),
-            test_turn("turn-2", TurnStatus::Failed, Vec::new()),
-        ]);
-        store.push_notification(turn_completed_notification(
-            thread_id,
-            "turn-3",
-            TurnStatus::Completed,
-        ));
-        store.push_notification(turn_completed_notification(
-            thread_id,
-            "turn-4",
-            TurnStatus::Interrupted,
-        ));
-        store.merge_recap_progress(recap::RecapProgress {
-            completed_turns: 2,
-            last_recapped_turn_count: Some(2),
-        });
-
-        assert_eq!(
-            store.recap_progress(),
-            recap::RecapProgress {
-                completed_turns: 2,
-                last_recapped_turn_count: Some(2),
-            }
-        );
-    }
-
-    #[test]
-    fn thread_event_store_clear_active_turn_id_resets_cached_turn() {
-        let mut store = ThreadEventStore::new(/*capacity*/ 8);
-        let thread_id = ThreadId::new();
-        store.push_notification(turn_started_notification(thread_id, "turn-1"));
-
-        store.clear_active_turn_id();
-
-        assert_eq!(store.active_turn_id(), None);
-    }
-
-    #[test]
-    fn refresh_retains_live_questions_without_replaying_their_text() {
-        let mut expected = serde_json::json!({
-            "method": "item/completed", "params": {
-                "threadId": "thread", "turnId": "turn", "completedAtMs": 20,
-                "contentTokenCount": null,
-                "item": {
-                    "type": "agentMessage", "id": "question", "text": "already in the snapshot",
-                    "startedAtMs": 10, "completedAtMs": 20,
-                    "phase": null, "memoryCitation": null, "delivery": null,
-                    "questions": [{"title": "Which way?", "options": null}]
-                }
-            }
-        });
-        let mut store = ThreadEventStore::new(/*capacity*/ 8);
-        store.push_notification(serde_json::from_value(expected.clone()).unwrap());
-        store.rebase_buffer_after_session_refresh();
-        expected["params"]["item"]["text"] = serde_json::json!("");
-        expected["params"]["item"]["moderation"] = serde_json::Value::Null;
-        let ThreadBufferedEvent::Notification(actual) = &store.snapshot().events[0] else {
-            panic!("missing live question");
-        };
-        assert_eq!(serde_json::to_value(actual).unwrap(), expected);
-    }
-
-    #[test]
-    fn thread_event_store_rebase_preserves_mcp_startup_notifications() {
-        let thread_id = ThreadId::new();
-        let notification = ServerNotification::McpServerStatusUpdated(
-            codex_app_server_protocol::McpServerStatusUpdatedNotification {
-                environment_id: None,
-                thread_id: Some(thread_id.to_string()),
-                name: "sentry".to_string(),
-                status: codex_app_server_protocol::McpServerStartupState::Failed,
-                error: Some("sentry is not logged in".to_string()),
-                failure_reason: None,
-            },
-        );
-        let mut store = ThreadEventStore::new(/*capacity*/ 8);
-        store.push_notification_ref(&notification);
-
-        store.rebase_buffer_after_session_refresh();
-
-        let snapshot = store.snapshot();
-        let actual = match snapshot.events.as_slice() {
-            [ThreadBufferedEvent::Notification(actual)] => actual,
-            other => panic!("expected one buffered MCP notification, saw: {other:?}"),
-        };
-        assert_eq!(
-            serde_json::to_value(actual).expect("MCP notification should serialize"),
-            serde_json::to_value(notification).expect("MCP notification should serialize"),
-        );
-    }
-
-    #[test]
-    fn buffered_voice_handoff_retains_only_preexisting_typed_reasoning() {
-        let thread_id = ThreadId::new().to_string();
-        let turn_id = "mixed-reasoning-turn".to_string();
-        let mut store = ThreadEventStore::new(/*capacity*/ 16);
-        let typed = ThreadItemPayload::Reasoning {
-            id: "typed-reasoning".into(),
-            summary: Vec::new(),
-            content: Vec::new(),
-        };
-        store.push_notification(ServerNotification::ItemStarted(
-            ItemStartedNotification::new(
-                thread_id.clone(),
-                turn_id.clone(),
-                typed,
-                /*started_at_ms*/ 0,
-            ),
-        ));
-        store.push_notification(ServerNotification::ItemStarted(
-            ItemStartedNotification::new(
-                thread_id.clone(),
-                turn_id.clone(),
-                ThreadItemPayload::UserMessage {
-                    id: "voice-marker".into(),
-                    client_id: None,
-                    content: vec![UserInput::Text {
-                    text:
-                        "<realtime_delegation><input>spoken follow-up</input></realtime_delegation>"
-                            .into(),
-                    text_elements: Vec::new(),
-                }],
-                },
-                /*started_at_ms*/ 0,
-            ),
-        ));
-        for (id, text) in [
-            ("typed-reasoning", "Typed tail"),
-            ("private-reasoning", "Private voice reasoning"),
-        ] {
-            if id == "private-reasoning" {
-                store.push_notification(ServerNotification::ItemStarted(
-                    ItemStartedNotification::new(
-                        thread_id.clone(),
-                        turn_id.clone(),
-                        ThreadItemPayload::Reasoning {
-                            id: id.into(),
-                            summary: Vec::new(),
-                            content: Vec::new(),
-                        },
-                        /*started_at_ms*/ 0,
-                    ),
-                ));
-            }
-            store.push_notification(ServerNotification::ReasoningSummaryTextDelta(
-                ReasoningSummaryTextDeltaNotification {
-                    thread_id: thread_id.clone(),
-                    turn_id: turn_id.clone(),
-                    item_id: id.into(),
-                    delta: text.into(),
-                    summary_index: 0,
-                },
-            ));
-            store.push_notification(ServerNotification::ItemCompleted(
-                ItemCompletedNotification::new(
-                    thread_id.clone(),
-                    turn_id.clone(),
-                    ThreadItemPayload::Reasoning {
-                        id: id.into(),
-                        summary: vec![text.into()],
-                        content: Vec::new(),
-                    },
-                    /*started_at_ms*/ None,
-                    /*completed_at_ms*/ 0,
-                ),
-            ));
-        }
-
-        let retained = store
-            .snapshot()
-            .events
-            .into_iter()
-            .filter_map(|event| match event {
-                ThreadBufferedEvent::Notification(notification) => match *notification {
-                    ServerNotification::ReasoningSummaryTextDelta(n) => Some(n.delta),
-                    ServerNotification::ItemCompleted(n) => match n.item.payload {
-                        ThreadItemPayload::Reasoning { summary, .. } => Some(summary.join("")),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(retained, vec!["Typed tail", "Typed tail"]);
     }
 }

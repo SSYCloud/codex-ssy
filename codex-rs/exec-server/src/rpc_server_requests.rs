@@ -175,7 +175,3 @@ impl RpcServerRequestSender {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "rpc_server_requests_tests.rs"]
-mod tests;

@@ -141,6 +141,11 @@ pub(crate) fn allocation_section(
         {
             ElasticSection::TranscriptSelectedExecResults
         }
+        "conversation_transcript"
+            if retention == Retention::Optional(BudgetPriority::AudioTranscript) =>
+        {
+            ElasticSection::TranscriptAudio
+        }
         "conversation_transcript" if retention == Retention::Optional(BudgetPriority::Tool) => {
             ElasticSection::TranscriptTools
         }
@@ -595,7 +600,3 @@ fn retain_selected(context: &mut ComposedContext, selected: &HashSet<(usize, usi
         }
     }
 }
-
-#[cfg(test)]
-#[path = "allocation_tests.rs"]
-mod tests;

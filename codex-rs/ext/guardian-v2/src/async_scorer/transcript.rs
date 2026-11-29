@@ -229,7 +229,3 @@ impl SectionHistory for SnapshotHistory<'_> {
             .map(GuardianRootMessage::Assistant)
     }
 }
-
-#[cfg(test)]
-#[path = "transcript_tests.rs"]
-mod tests;

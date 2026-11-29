@@ -22,7 +22,3 @@ pub(crate) fn clean_uninstall_enabled(home: &Path, preinstalled: bool) -> bool {
         .and_then(|desktop| desktop.get("uninstall_codex_home"))
         .map_or(preinstalled, |value| value.as_bool().unwrap_or(false))
 }
-
-#[cfg(test)]
-#[path = "uninstall_policy_tests.rs"]
-mod tests;

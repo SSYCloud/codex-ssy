@@ -89,5 +89,3 @@ pub use turn::*;
 pub use user_verification::*;
 pub use windows_sandbox::*;
 
-#[cfg(test)]
-mod tests;

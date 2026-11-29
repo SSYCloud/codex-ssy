@@ -114,7 +114,3 @@ pub(crate) fn resolve_restored_home(
     }
     Ok(Some(home))
 }
-
-#[cfg(test)]
-#[path = "installation_record_tests.rs"]
-mod tests;

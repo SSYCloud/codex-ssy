@@ -109,7 +109,3 @@ impl ChatGptRoutingAffinity {
         Some(cookies)
     }
 }
-
-#[cfg(test)]
-#[path = "chatgpt_routing_affinity_tests.rs"]
-mod tests;

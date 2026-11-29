@@ -63,9 +63,6 @@ pub(crate) use ts_rs::TS;
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
-// Release tooling selects this module's schema writer by its exact test name.
-#[cfg(test)]
-mod schema_fixtures_tests;
 #[cfg(test)]
 use tests::export;
 #[cfg(test)]

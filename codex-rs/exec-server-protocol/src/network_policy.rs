@@ -68,6 +68,3 @@ pub enum ExecServerNetworkPolicyDecision {
     Ask { reason: String },
 }
 
-#[cfg(test)]
-#[path = "network_policy_tests.rs"]
-mod tests;

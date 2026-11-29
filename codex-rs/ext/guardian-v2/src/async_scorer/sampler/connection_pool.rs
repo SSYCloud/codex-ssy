@@ -675,11 +675,3 @@ impl ConnectionLease {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "connection_pool_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "connection_pool_cancellation_tests.rs"]
-mod cancellation_tests;

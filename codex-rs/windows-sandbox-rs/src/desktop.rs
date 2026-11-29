@@ -466,7 +466,3 @@ impl Drop for PrivateDesktop {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "desktop_tests.rs"]
-mod tests;

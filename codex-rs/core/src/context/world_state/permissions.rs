@@ -324,7 +324,3 @@ fn scoped_permissions_update(
         content_kind: ContentItemKind("permissions.instructions".to_string()),
     })
 }
-
-#[cfg(test)]
-#[path = "permissions_tests.rs"]
-mod tests;

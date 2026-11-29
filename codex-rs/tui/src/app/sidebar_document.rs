@@ -1,15 +1,19 @@
-//! Read-only Markdown previews use the focused thread's workspace and app-server.
+//! Sidebar files and working tree diffs share a reader. Only file tabs subscribe to changes.
 
+mod diff;
+pub(super) mod footer;
 pub(super) mod model_read;
 mod open_error;
+mod path_actions;
 mod watch;
 
+use self::path_actions::PathActions;
 use super::sidebar::PaneFocus;
 use super::sidebar::SidebarContent;
 use super::*;
 use crate::custom_terminal::Frame;
-use crate::key_hint::KeyBinding;
-use crate::keymap::KeymapContext;
+use crate::footer_hint::Hint;
+use crate::footer_hint::HintFocus;
 use crate::keymap::RuntimeKeymap;
 use crate::markdown_render::FileLink;
 use crate::markdown_render::SourceLocation;
@@ -22,6 +26,7 @@ use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::ReaderLink;
 use crate::terminal_hyperlinks::visible_lines;
 use crate::transcript_view::DocumentPosition;
+use crate::transcript_view::DocumentTarget;
 use crate::transcript_view::TranscriptView;
 use crate::transcript_view::ViewAction;
 use codex_app_server_client::AppServerPath;
@@ -99,7 +104,9 @@ pub(super) struct DocumentRenderOptions<'a> {
     pub(super) motion: MotionMode,
     pub(super) frames: &'a tui::FrameRequester,
     pub(super) keymap: &'a RuntimeKeymap,
+    pub(super) resize_preview: bool,
     pub(super) resize_hint: Option<&'a str>,
+    pub(super) hint_focus: HintFocus,
     pub(super) image_protocol: Option<ImageProtocol>,
 }
 
@@ -125,15 +132,25 @@ struct ModelLoad {
     _cancel: oneshot::Sender<()>,
 }
 
+enum DocumentSource {
+    File {
+        thread: ThreadId,
+        original_path: AppServerPath,
+    },
+    Diff(diff::DiffSource),
+}
+
 pub(super) struct Document {
-    source: ThreadId,
+    source: DocumentSource,
+    /// The file path, or the working directory of the conversation that ran `/diff`.
     pub(super) path: PathUri,
-    original_path: AppServerPath,
     pub(super) watch: Option<(uuid::Uuid, tokio::sync::watch::Sender<()>)>,
     pub(super) backend: crate::backend_id::BackendId,
     link: Option<usize>,
     location: Option<SourceLocation>,
+    highlight_dismissed: bool,
     state: State,
+    pub(super) path_actions: PathActions,
     access: DocumentAccess,
 }
 
@@ -147,14 +164,43 @@ enum State {
     Image(Box<SidebarImage>),
     Ready {
         view: Box<TranscriptView>,
-        cells: [Arc<dyn HistoryCell>; 1],
+        cells: Vec<Arc<dyn HistoryCell>>,
         line_starts: Vec<usize>,
-        target: Option<(usize, usize)>,
+        target: Option<DocumentTarget>,
     },
 }
 
 impl Document {
+    fn new(
+        source: DocumentSource,
+        path: PathUri,
+        backend: crate::backend_id::BackendId,
+        location: Option<SourceLocation>,
+        state: State,
+        access: DocumentAccess,
+    ) -> Self {
+        Self {
+            source,
+            path,
+            watch: None,
+            backend,
+            link: None,
+            location,
+            highlight_dismissed: false,
+            state,
+            access,
+            path_actions: PathActions::default(),
+        }
+    }
+
+    pub(super) fn is_diff(&self) -> bool {
+        matches!(self.source, DocumentSource::Diff(_))
+    }
+
     pub(super) fn link_at(&self, column: u16, row: u16) -> Option<ReaderLink> {
+        if self.path_actions.scroll.is_some() {
+            return None;
+        }
         match &self.state {
             State::Ready { view, .. } if !view.is_select_mode() => view.reader_link_at(column, row),
             _ => None,
@@ -166,12 +212,28 @@ impl Document {
             if view.has_active_interaction() && view.owns_interaction_key(key))
     }
 
-    pub(super) fn allows_tab_shortcut(&self, key: KeyEvent) -> bool {
+    pub(super) fn allows_tab_shortcut(&self, key: KeyEvent, keymap: &RuntimeKeymap) -> bool {
+        if self.path_actions.scroll.is_some()
+            && (key.code == KeyCode::Esc || keymap.list.cancel.is_pressed(key))
+        {
+            return false;
+        }
         match &self.state {
             State::Ready { view, target, .. } => {
                 !view.has_active_interaction()
                     && (key.code != KeyCode::Esc || (self.link.is_none() && target.is_none()))
             }
+            _ => true,
+        }
+    }
+
+    pub(super) fn path_actions_available(&self) -> bool {
+        if self.is_diff() {
+            return false;
+        }
+        match &self.state {
+            State::AwaitingOpen => false,
+            State::Ready { view, .. } => self.link.is_none() && !view.has_active_interaction(),
             _ => true,
         }
     }
@@ -193,6 +255,13 @@ impl Document {
 
     fn title(&self) -> String {
         self.path.basename().unwrap_or_default()
+    }
+
+    fn opens_live_on_enter(&self) -> bool {
+        self.awaits_open()
+            || (self.is_model_snapshot()
+                && self.link.is_none()
+                && !self.owns_interaction_key(KeyCode::Enter.into()))
     }
 
     pub(super) fn awaits_open(&self) -> bool {
@@ -219,10 +288,13 @@ impl Document {
         else {
             return;
         };
+        let DocumentSource::File { thread, .. } = self.source else {
+            return;
+        };
         let initial = Arc::clone(&initial.permissions);
         self.access = DocumentAccess::Model { load: None };
         let result = match result {
-            Ok(content) => match server.model_preview_permissions(self.source).await {
+            Ok(content) => match server.model_preview_permissions(thread).await {
                 Ok(Some(current))
                     if initial.profile == current.profile
                         && initial.workspace_roots == current.workspace_roots =>
@@ -251,12 +323,37 @@ impl Document {
         }
     }
 
-    pub(super) fn loaded(&mut self, result: Result<DocumentContent>) {
-        let position = match &self.state {
+    fn position(&self) -> Option<DocumentPosition> {
+        match &self.state {
             State::Ready { view, .. } => Some(view.document_position()),
             State::Failed { position, .. } => *position,
             State::AwaitingOpen | State::Loading(_) | State::Image(_) => None,
-        };
+        }
+    }
+
+    fn ready(
+        &self,
+        cells: Vec<Arc<dyn HistoryCell>>,
+        line_starts: Vec<usize>,
+        target: Option<DocumentTarget>,
+    ) -> State {
+        let mut view = Box::<TranscriptView>::default();
+        view.document_links = !self.is_diff();
+        view.show_follow_control = false;
+        match self.position() {
+            Some(position) => view.restore_document_position(&cells, position),
+            None => view.jump_to_offset(&cells, target.map_or(0, |target| target.offset)),
+        }
+        State::Ready {
+            view,
+            cells,
+            line_starts,
+            target,
+        }
+    }
+
+    pub(super) fn loaded(&mut self, result: Result<DocumentContent>) {
+        let position = self.position();
         self.state = match result {
             Ok(DocumentContent::Image(image)) => State::Image(image),
             Ok(DocumentContent::Text(source)) => {
@@ -307,34 +404,26 @@ impl Document {
                 });
                 let target = self
                     .location
+                    .filter(|_| !self.highlight_dismissed)
                     .and_then(|loc| source_target(&source, &line_starts, loc));
-                let cells: [Arc<dyn HistoryCell>; 1] = [Arc::new(FileCell { source, language })];
-                let mut view = Box::<TranscriptView>::default();
-                view.document_links = true;
-                view.show_follow_control = false;
-                match position {
-                    Some(DocumentPosition::Latest) => view.jump_to_latest(),
-                    Some(DocumentPosition::Offset(offset)) => view.jump_to_offset(&cells, offset),
-                    None => view.jump_to_offset(&cells, target.map_or(0, |(_, offset)| offset)),
-                }
-                State::Ready {
-                    view,
-                    cells,
+                self.ready(
+                    vec![Arc::new(FileCell { source, language })],
                     line_starts,
                     target,
-                }
+                )
             }
             Err(error) => State::Failed { error, position },
         };
     }
 
     fn go_to(&mut self, location: Option<SourceLocation>) {
-        let was_located = self.location.is_some();
         let restore_markdown = location.is_none()
-            && was_located
+            && self.location.is_some()
             && crate::markdown_render::is_markdown_file(&self.title());
         self.location = location;
+        self.highlight_dismissed = false;
         self.link = None;
+        self.path_actions.dismiss();
         let State::Ready {
             view,
             cells,
@@ -354,17 +443,18 @@ impl Document {
             self.loaded(Ok(DocumentContent::Text(source)));
         } else {
             *target = location.and_then(|location| source_target(source, line_starts, location));
-            if let Some((_, offset)) = target {
-                view.cancel_search();
+            if let Some(target) = target {
+                view.end_select_mode();
                 view.end_selection(cells);
-                view.jump_to_offset(cells, *offset);
+                view.cancel_search();
+                view.jump_to_offset(cells, target.offset);
             }
         }
     }
 
     pub(super) fn paint(
         &mut self,
-        area: Rect,
+        panel: Rect,
         frame: &mut Frame<'_>,
         options: DocumentRenderOptions<'_>,
     ) -> Option<Position> {
@@ -373,17 +463,87 @@ impl Document {
             frames,
             keymap,
             resize_hint,
+            hint_focus,
+            resize_preview,
             image_protocol,
         } = options;
         let buf = &mut *frame.buffer;
+        let [_, area] = side_pane::tab_and_body(panel);
         ratatui::widgets::Clear.render(area, buf);
         let mut body = area.inner(ratatui::layout::Margin::new(1, 0));
+        if let Some(top) = self.path_actions.scroll {
+            let [path_body, footer] = crate::sidebar_chooser::file_path_areas(panel);
+            let line = if let Some(hint) = resize_hint {
+                crate::sidebar_chooser::resize_hint(hint, footer.width)
+            } else {
+                self.path_actions
+                    .revealed_footer(footer.width, frames, hint_focus)
+            };
+            line.render(footer, buf);
+            crate::sidebar_chooser::paint_file_path(
+                path_body,
+                &self.path.inferred_native_path_string(),
+                top,
+                buf,
+            );
+            return None;
+        }
         if self.is_model_snapshot() && body.height > 1 {
-            "Snapshot · Enter to open live"
-                .dim()
+            let open = (hint_focus.is_active() && self.opens_live_on_enter())
+                .then(|| Hint::key("enter", "open live"));
+            let banner = std::iter::once(Hint::Status("Snapshot".dim().into())).chain(open);
+            HintFocus::Active
+                .render_row(banner, body.width)
+                .line
                 .render(Rect { height: 1, ..body }, buf);
             body.y += 1;
             body.height -= 1;
+        }
+        let path_actions_available = self.path_actions_available() && body.height > 2;
+        if !matches!(self.state, State::Ready { .. }) {
+            let close = || {
+                Hint::key(
+                    crate::key_hint::plain(KeyCode::Esc).display_label(),
+                    "close",
+                )
+            };
+            let (base, max_rows) = match &self.state {
+                State::Image(_) => (
+                    vec![close(), Hint::key("←/→", "tabs")],
+                    body.height.saturating_sub(1).min(2),
+                ),
+                State::Failed { error, .. } => {
+                    let count = open_error::lines(&self.path, error, body.width).len();
+                    let close = (count + 2 < usize::from(body.height)).then(close);
+                    (
+                        close.into_iter().collect(),
+                        body.height
+                            .saturating_sub(count.min(usize::from(u16::MAX)) as u16)
+                            .min(2),
+                    )
+                }
+                State::Loading(_) => (Vec::new(), body.height.saturating_sub(1).min(2)),
+                State::AwaitingOpen => (Vec::new(), 0),
+                State::Ready { .. } => unreachable!(),
+            };
+            if let Some(hint) = resize_hint {
+                let line = crate::sidebar_chooser::resize_hint(hint, body.width);
+                footer::paint(&mut body, vec![line], buf);
+            } else if max_rows > 0 {
+                let lines = if path_actions_available {
+                    self.path_actions.footer_lines(
+                        base,
+                        body.width,
+                        usize::from(max_rows),
+                        frames,
+                        [true; 2],
+                        hint_focus,
+                    )
+                } else {
+                    hint_focus.render_lines(base, body.width, usize::from(max_rows.min(1)))
+                };
+                footer::paint(&mut body, lines, buf);
+            }
         }
         match &mut self.state {
             State::AwaitingOpen => {
@@ -391,14 +551,15 @@ impl Document {
                 let path =
                     crate::history_cell::sanitize_user_text(path.into()).replace(['\n', '\t'], " ");
                 let title = match self.location {
-                    Some(location) => format!("Open {path} at line {}?", location.line),
+                    Some(location) => format!("Open {path} at line {}?", location.start.line),
                     None => format!("Open {path}?"),
                 };
                 let mut lines = textwrap::wrap(&title, usize::from(body.width).max(1))
                     .into_iter()
                     .map(|line| Line::from(line.into_owned()))
                     .collect::<Vec<_>>();
-                lines.push("Focus this pane and press Enter to open.".dim().into());
+                let prompt = hint_focus.render_row([Hint::key("enter", "open")], body.width);
+                lines.push(prompt.line);
                 Paragraph::new(lines)
                     .wrap(ratatui::widgets::Wrap { trim: true })
                     .render(body, buf);
@@ -406,7 +567,7 @@ impl Document {
             State::Image(image) => {
                 frame
                     .image_placements
-                    .extend(image.paint(body, buf, image_protocol, resize_hint))
+                    .extend(image.paint(body, buf, image_protocol))
             }
             State::Loading(started) => {
                 let glyph = crate::motion::loading_glyph(*started, motion, frames);
@@ -420,14 +581,8 @@ impl Document {
             State::Failed { error, .. } => {
                 let mut lines = open_error::lines(&self.path, error, body.width);
                 // On short panes, keep the space for the filename and recovery message.
-                if lines.len() + 2 < usize::from(body.height) {
+                if lines.len() + 1 < usize::from(body.height) {
                     lines.insert(0, Line::default());
-                    if resize_hint.is_none() {
-                        let esc = crate::key_hint::plain(KeyCode::Esc);
-                        let footer = Rect::new(body.x, body.bottom() - 1, body.width, 1);
-                        crate::footer_hint::shortcut(&esc.display_label(), "close")
-                            .render(footer, buf);
-                    }
                 }
                 Paragraph::new(lines).render(body, buf);
             }
@@ -437,6 +592,8 @@ impl Document {
                 line_starts,
                 target,
             } => {
+                let refreshing = matches!(&self.source, DocumentSource::Diff(source) if source.pending.is_some());
+                view.set_document_resize_preview(resize_preview);
                 view.set_keymap_bindings(keymap);
                 if view.tick_selection(cells) {
                     frames.schedule_frame_in(std::time::Duration::from_millis(45));
@@ -444,37 +601,10 @@ impl Document {
                 if view.advance_search(cells) {
                     frames.schedule_frame();
                 }
-                let footer = view.footer_with_navigation(body.width, motion, "Esc close");
-                let hints = crate::footer_hint::HintLine::new(
-                    [
-                        Some(crate::footer_hint::shortcut("↑/↓", "read")),
-                        Some(crate::footer_hint::shortcut(
-                            &keymap
-                                .pager
-                                .find
-                                .first()
-                                .map_or_else(|| "F3".to_owned(), KeyBinding::display_label),
-                            "find",
-                        )),
-                        Some(crate::footer_hint::shortcut("Tab", "link")),
-                        keymap
-                            .primary_hint(KeymapContext::Global, "select_transcript")
-                            .map(|hint| {
-                                crate::footer_hint::shortcut(&hint.display_label(), "select")
-                            }),
-                        Some(crate::footer_hint::shortcut(
-                            "Esc",
-                            if target.is_some() {
-                                "clear highlight"
-                            } else {
-                                "close"
-                            },
-                        )),
-                    ]
-                    .into_iter()
-                    .flatten(),
-                    body.width,
-                );
+                let footer = hint_focus
+                    .is_active()
+                    .then(|| view.footer_with_navigation(body.width, motion, "Esc close"))
+                    .flatten();
                 let text: ratatui::text::Text<'_> = if let Some(hint) = resize_hint {
                     crate::sidebar_chooser::resize_hint(hint, body.width).into()
                 } else if let Some(footer) = &footer
@@ -482,7 +612,49 @@ impl Document {
                 {
                     footer.text.clone()
                 } else {
-                    hints.line.into()
+                    let escape = if self.link.is_some() {
+                        "clear link"
+                    } else if target.is_some() {
+                        "clear highlight"
+                    } else {
+                        "close"
+                    };
+                    let esc = crate::key_hint::plain(KeyCode::Esc).display_label();
+                    let mut hints = vec![Hint::key(esc, escape)];
+                    let available = footer::key_available(keymap);
+                    if self.link.is_some() && available(KeyCode::Enter) {
+                        hints.push(Hint::key("enter", "open link"));
+                    }
+                    let link = (view.document_links && available(KeyCode::Tab))
+                        .then(|| Hint::key("Tab", "link"));
+                    hints.extend(footer::reading_hints(
+                        keymap,
+                        footer::PagerHints::WithChords,
+                        link,
+                    ));
+                    let max_rows = usize::from(body.height.saturating_sub(1).min(2));
+                    if path_actions_available {
+                        self.path_actions
+                            .footer_lines(
+                                hints,
+                                body.width,
+                                max_rows,
+                                frames,
+                                ['c', 'p'].map(|ch| available(KeyCode::Char(ch))),
+                                hint_focus,
+                            )
+                            .into()
+                    } else {
+                        let query = (!hint_focus.is_active())
+                            .then(|| view.search_footer(body.width).map(|(query, _)| query))
+                            .flatten();
+                        let rows = max_rows.saturating_sub(usize::from(query.is_some())).min(1);
+                        query
+                            .into_iter()
+                            .chain(hint_focus.render_lines(hints, body.width, rows))
+                            .collect::<Vec<_>>()
+                            .into()
+                    }
                 };
                 let now = Instant::now();
                 let height = (text.height() as u16).min(body.height.saturating_sub(1));
@@ -508,8 +680,16 @@ impl Document {
                 let gap =
                     (gap_height > 0).then(|| Rect::new(body.x, content.bottom(), body.width, 1));
                 view.paint_document_scroll_indicators(content, buf, cells);
-                if let Some(delay) = view.render_composer_gap(gap, /*hint*/ None, buf, now) {
+                if let Some(delay) = view.render_composer_gap(
+                    gap.filter(|_| !refreshing),
+                    /*hint*/ None,
+                    buf,
+                    now,
+                ) {
                     frames.schedule_frame_in(delay);
+                }
+                if refreshing && let Some(gap) = gap {
+                    Line::from("Refreshing…".dim()).render(gap, buf);
                 }
                 if height > 0 {
                     let footer_area =
@@ -523,13 +703,6 @@ impl Document {
                 }
             }
         }
-        if !matches!(self.state, State::Ready { .. })
-            && body.height > 0
-            && let Some(hint) = resize_hint
-        {
-            crate::sidebar_chooser::resize_hint(hint, body.width)
-                .render(Rect::new(body.x, body.bottom() - 1, body.width, 1), buf);
-        }
         None
     }
 }
@@ -538,13 +711,13 @@ fn source_target(
     source: &str,
     starts: &[usize],
     location: SourceLocation,
-) -> Option<(usize, usize)> {
-    let index = (location.line - 1).min(starts.len().saturating_sub(1));
+) -> Option<DocumentTarget> {
+    let index = (location.start.line - 1).min(starts.len().saturating_sub(1));
     let start = *starts.get(index)?;
     let line = source.lines().nth(index)?;
     let column = line
         .char_indices()
-        .nth(location.column - 1)
+        .nth(location.start.column.unwrap_or(1) - 1)
         .map_or(line.len(), |(byte, _)| byte);
     let column = if column == line.len() {
         column
@@ -554,7 +727,14 @@ fn source_target(
             .last()
             .map_or(0, |(byte, _)| byte)
     };
-    Some((index + 1, start + column))
+    Some(DocumentTarget {
+        first_line: index + 1,
+        last_line: location
+            .end
+            .map_or(index + 1, |end| end.line.min(starts.len())),
+        offset: start + column,
+        mark_column: location.end.is_none() || location.start.column.is_some(),
+    })
 }
 
 impl App {
@@ -684,7 +864,7 @@ impl App {
         let existing = self.sidebar().and_then(|pane| {
             pane.documents
                 .iter()
-                .find(|(_, doc)| doc.backend == backend_id && doc.path == path)
+                .find(|(_, doc)| !doc.is_diff() && doc.backend == backend_id && doc.path == path)
                 .map(|(&id, _)| id)
         });
         if let Some(id) = existing {
@@ -697,8 +877,7 @@ impl App {
                     doc.go_to(location);
                     return Some(id);
                 }
-                (DocumentOrigin::Model { permissions: Ok(_) }, DocumentAccess::User)
-                    if doc.source == source =>
+                (DocumentOrigin::Model { permissions: Ok(_) }, DocumentAccess::User) if matches!(doc.source, DocumentSource::File { thread, .. } if thread == source) =>
                 {
                     // The user already authorized this tab. Keep the watch and use its content.
                     if location.is_some() {
@@ -794,17 +973,17 @@ impl App {
         if matches!(access, DocumentAccess::User) && !pane.opened_files.contains(&path) {
             pane.opened_files.push(path.clone());
         }
-        let mut doc = Document {
-            source,
+        let mut doc = Document::new(
+            DocumentSource::File {
+                thread: source,
+                original_path,
+            },
             path,
-            original_path,
-            watch: None,
-            backend: backend_id,
-            link: None,
+            backend_id,
             location,
             state,
             access,
-        };
+        );
         doc.subscribe(request, parent, server, tx);
         pane.documents.insert(request, doc);
         pane.add_document_tab(request);
@@ -818,7 +997,7 @@ impl App {
         event: &TuiEvent,
     ) -> bool {
         let focused = self.panel_focus() == Some(PaneFocus::Sidebar);
-        let area = self.conversation_frame.panel_area();
+        let panel = self.conversation_frame.panel_area();
         let parent = self.sidebar_parent();
         let Some(pane) = self.sidebars.get_mut(&parent) else {
             return false;
@@ -831,8 +1010,10 @@ impl App {
         {
             if let Some(Document {
                 state: State::Ready { view, cells, .. },
+                path_actions,
                 ..
             }) = pane.documents.get_mut(&id)
+                && path_actions.scroll.is_none()
                 && view.handle_mouse(*mouse, cells).is_some()
             {
                 tui.frame_requester().schedule_frame();
@@ -854,12 +1035,22 @@ impl App {
                 if key.kind != KeyEventKind::Press && (escape || key.code == KeyCode::Enter) {
                     return true;
                 }
+                if doc.path_actions.scroll.is_some() {
+                    let list = &self.keymap.list;
+                    if escape || list.cancel.is_pressed(*key) {
+                        doc.path_actions.dismiss();
+                    } else if !doc.path_actions.handle_key(*key, &doc.path, tui)
+                        && let Some(panel) = panel
+                        && let Some(action) = list.vertical_action_for(*key)
+                    {
+                        doc.path_actions.scroll_path(panel, &doc.path, action);
+                    }
+                    tui.frame_requester().schedule_frame();
+                    return true;
+                }
                 if crate::key_hint::plain(KeyCode::Enter).is_press(*key)
                     && let Some(parent) = parent
-                    && (doc.awaits_open()
-                        || (doc.is_model_snapshot()
-                            && doc.link.is_none()
-                            && !doc.owns_interaction_key(*key)))
+                    && doc.opens_live_on_enter()
                 {
                     doc.access = DocumentAccess::User;
                     if doc.awaits_open() {
@@ -872,6 +1063,7 @@ impl App {
                     tui.frame_requester().schedule_frame();
                     return true;
                 }
+                let path_actions_available = doc.path_actions_available();
                 if let State::Ready {
                     view,
                     cells,
@@ -883,10 +1075,10 @@ impl App {
                         view.cancel_search();
                         view.end_selection(cells);
                         None
-                    } else if escape
-                        && (doc.link.take().is_some()
-                            || (!view.has_active_interaction() && target.take().is_some()))
-                    {
+                    } else if escape && doc.link.take().is_some() {
+                        None
+                    } else if escape && !view.has_active_interaction() && target.take().is_some() {
+                        doc.highlight_dismissed = true;
                         None
                     } else if !view.is_search_editing()
                         && (self.keymap.app.find_transcript.is_pressed(*key)
@@ -906,7 +1098,8 @@ impl App {
                     {
                         doc.link = None;
                         Some(ViewAction::Changed)
-                    } else if !view.has_active_interaction()
+                    } else if view.document_links
+                        && !view.has_active_interaction()
                         && let (code @ (KeyCode::Tab | KeyCode::BackTab), KeyModifiers::NONE) =
                             crate::key_hint::normalize_key_parts(key.code, key.modifiers)
                     {
@@ -917,6 +1110,9 @@ impl App {
                         && let Some(index) = doc.link.take()
                     {
                         view.document_link(cells, index).map(ViewAction::from)
+                    } else if path_actions_available {
+                        doc.path_actions.handle_key(*key, &doc.path, tui);
+                        None
                     } else {
                         doc.link = None;
                         if view.has_active_interaction() {
@@ -929,14 +1125,19 @@ impl App {
                         }
                     }
                 } else {
+                    if path_actions_available {
+                        doc.path_actions.handle_key(*key, &doc.path, tui);
+                    }
                     None
                 }
             }
             TuiEvent::Paste(text) if focused => {
                 if let Some(Document {
                     state: State::Ready { view, .. },
+                    path_actions,
                     ..
                 }) = pane.documents.get_mut(&id)
+                    && path_actions.scroll.is_none()
                 {
                     view.paste_search(text);
                 }
@@ -944,7 +1145,7 @@ impl App {
             }
             TuiEvent::Mouse(mouse) if mouse.kind != MouseEventKind::Moved => {
                 let inside =
-                    area.is_some_and(|area| area.contains(Position::new(mouse.column, mouse.row)));
+                    panel.is_some_and(|area| area.contains(Position::new(mouse.column, mouse.row)));
                 if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                     pane.show(
                         SidebarContent::Document(id),
@@ -962,13 +1163,21 @@ impl App {
                 if (selection_motion && !focused) || (!selection_motion && !inside) {
                     return false;
                 }
-                if let Some(Document {
-                    state: State::Ready { view, cells, .. },
-                    link,
-                    ..
-                }) = pane.documents.get_mut(&id)
-                {
-                    *link = None;
+                let Some(doc) = pane.documents.get_mut(&id) else {
+                    return true;
+                };
+                if doc.path_actions.scroll.is_some() {
+                    let action = match mouse.kind {
+                        MouseEventKind::ScrollUp => Some(crate::keymap::ListAction::MoveUp),
+                        MouseEventKind::ScrollDown => Some(crate::keymap::ListAction::MoveDown),
+                        _ => None,
+                    };
+                    if let (Some(panel), Some(action)) = (panel, action) {
+                        doc.path_actions.scroll_path(panel, &doc.path, action);
+                    }
+                    None
+                } else if let State::Ready { view, cells, .. } = &mut doc.state {
+                    doc.link = None;
                     view.mouse_scroll_speed = self.transcript_view.mouse_scroll_speed;
                     view.copy_on_select = self.transcript_view.copy_on_select;
                     view.copy_on_select_clear_selection =
@@ -991,13 +1200,13 @@ impl App {
         match action {
             Some(ViewAction::OpenDocument(link)) => {
                 if let Some(doc) = pane.documents.get(&id)
+                    && let DocumentSource::File { thread: source, .. } = doc.source
                     && let Some(parent) = doc.path.parent()
                 {
                     let result = match LegacyAppPathString::from_string(link.path)
                         .resolve_against(&parent, /*user_home_dir*/ None)
                     {
                         Ok(path) if !path.to_url().has_host() => {
-                            let source = doc.source;
                             let original_path =
                                 AppServerPath::from_app_server(path.inferred_native_path_string());
                             self.open_resolved_document(

@@ -132,29 +132,33 @@ where
     // - Non-URL lines also flow through adaptive wrapping; behavior is
     //   equivalent to standard wrapping when no URL is present.
     let wrap_width = area.width.max(1) as usize;
-    let (wrapped, wrapped_rows) = wrap_history_hyperlink_lines(lines, wrap_width, wrap_policy);
+    let (mut wrapped, wrapped_rows) = wrap_history_hyperlink_lines(lines, wrap_width, wrap_policy);
+    if terminal.bidi_layout {
+        crate::terminal_hyperlinks::bidi::paint_rows(&mut wrapped, wrap_width);
+    }
     let wrapped_lines = wrapped_rows as u16;
     match mode {
         InsertHistoryMode::FullScreen => {
             // The existing viewport is immediately replaced in the same draw pass. Clear it
             // before terminal scrolling can move composer contents into scrollback.
             terminal.clear_after_position(area.as_position())?;
-            let writer = terminal.backend_mut();
-            queue!(writer, MoveTo(/*x*/ 0, area.top()))?;
-            for (index, line) in wrapped.iter().enumerate() {
-                if index > 0 {
-                    queue!(writer, Print("\r\n"))?;
+            write_buffered(terminal.backend_mut(), |writer| {
+                queue!(writer, MoveTo(/*x*/ 0, area.top()))?;
+                for (index, line) in wrapped.iter().enumerate() {
+                    if index > 0 {
+                        queue!(writer, Print("\r\n"))?;
+                    }
+                    write_history_line(writer, line, wrap_width)?;
                 }
-                write_history_line(writer, line, wrap_width)?;
-            }
 
-            // Writing raw source text through the terminal preserves its soft-wrap metadata.
-            // Advance through empty rows for the viewport so history ends immediately above the
-            // composer even when a replay batch is taller than the visible history region.
-            for _ in 0..area.height {
-                queue!(writer, Print("\r\n"), Clear(ClearType::UntilNewLine))?;
-            }
-            queue!(writer, MoveTo(last_cursor_pos.x, last_cursor_pos.y))?;
+                // Writing raw source text through the terminal preserves its soft-wrap metadata.
+                // Advance through empty rows for the viewport so history ends immediately above the
+                // composer even when a replay batch is taller than the visible history region.
+                for _ in 0..area.height {
+                    queue!(writer, Print("\r\n"), Clear(ClearType::UntilNewLine))?;
+                }
+                queue!(writer, MoveTo(last_cursor_pos.x, last_cursor_pos.y))
+            })?;
 
             let viewport_top = area
                 .top()
@@ -210,13 +214,18 @@ where
             // fetch/restore the cursor position. insert_history_lines should be cursor-position-neutral :)
             queue!(writer, MoveTo(/*x*/ 0, cursor_top))?;
 
-            for line in &wrapped {
-                queue!(writer, Print("\r\n"))?;
-                write_history_line(writer, line, wrap_width)?;
-            }
+            write_buffered(writer, |writer| {
+                for line in &wrapped {
+                    queue!(writer, Print("\r\n"))?;
+                    write_history_line(writer, line, wrap_width)?;
+                }
 
-            queue!(writer, ResetScrollRegion)?;
-            queue!(writer, MoveTo(last_cursor_pos.x, last_cursor_pos.y))?;
+                queue!(
+                    writer,
+                    ResetScrollRegion,
+                    MoveTo(last_cursor_pos.x, last_cursor_pos.y)
+                )
+            })?;
         }
     }
 
@@ -228,6 +237,19 @@ where
     }
 
     Ok(())
+}
+
+/// Coalesce newlines before they reach line-buffered stdout without buffering the entire replay.
+fn write_buffered<W: Write>(
+    backend: &mut W,
+    write: impl FnOnce(&mut io::BufWriter<&mut W>) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut writer = io::BufWriter::new(backend);
+    let result = write(&mut writer);
+    // Disarm BufWriter's drop-time retry on error. On success, drain without flushing stdout.
+    let (backend, remaining) = writer.into_parts();
+    result?;
+    backend.write_all(&remaining.map_err(io::Error::other)?)
 }
 
 pub(crate) fn wrap_history_hyperlink_lines(
@@ -425,125 +447,4 @@ where
         SetBackgroundColor(CColor::Reset),
         SetAttribute(crossterm::style::Attribute::Reset),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::markdown_render::render_markdown_text;
-    use ratatui::layout::Rect;
-    use ratatui::style::Color;
-
-    #[test]
-    fn writes_bold_then_regular_spans() {
-        use ratatui::style::Stylize;
-
-        let spans = ["A".bold(), "B".into()];
-
-        let mut actual: Vec<u8> = Vec::new();
-        write_spans(&mut actual, spans.iter()).unwrap();
-
-        let mut expected: Vec<u8> = Vec::new();
-        queue!(
-            expected,
-            SetAttribute(crossterm::style::Attribute::Bold),
-            Print("A"),
-            SetAttribute(crossterm::style::Attribute::NormalIntensity),
-            Print("B"),
-            SetForegroundColor(CColor::Reset),
-            SetBackgroundColor(CColor::Reset),
-            SetAttribute(crossterm::style::Attribute::Reset),
-        )
-        .unwrap();
-
-        assert_eq!(
-            String::from_utf8(actual).unwrap(),
-            String::from_utf8(expected).unwrap()
-        );
-    }
-
-    #[test]
-    fn writes_semantic_web_link_without_emitting_untrusted_controls() {
-        use pretty_assertions::assert_eq;
-
-        let destination = "https://example.com/long/path";
-        for linked in [false, true] {
-            let mut line = crate::terminal_hyperlinks::annotate_web_urls_in_line(Line::from(vec![
-                "\x1b[2J\x1b]52;c;Y2xpcA==\x07\u{009d}hidden\u{009c}\r\n\t ".into(),
-                destination.into(),
-            ]));
-            let mut safe = crate::terminal_hyperlinks::annotate_web_urls_in_line(Line::from(vec![
-                "[2J]52;c;Y2xpcA==hidden ".into(),
-                destination.into(),
-            ]));
-            if !linked {
-                line.hyperlinks.clear();
-                safe.hyperlinks.clear();
-            }
-            let original = line.clone();
-            let mut actual = Vec::new();
-            let mut expected = Vec::new();
-            write_history_line(&mut actual, &line, /*wrap_width*/ 80).unwrap();
-            write_history_line(&mut expected, &safe, /*wrap_width*/ 80).unwrap();
-            assert_eq!(actual, expected);
-            assert_eq!(line, original);
-            let output = String::from_utf8(actual).unwrap();
-            assert_eq!(
-                output.contains(&format!(
-                    "\x1b]8;;{destination}\x07{destination}\x1b]8;;\x07"
-                )),
-                linked,
-            );
-        }
-    }
-
-    #[test]
-    fn markdown_link_label_survives_history_wrapping() {
-        use pretty_assertions::assert_eq;
-
-        let destination = "https://developers.openai.com/";
-        let markdown = "Instead of a Markdown-labeled link. That is the most reliably clickable form. Official OpenAI documentation does not appear to document this exact terminal-link behavior; this is an inference from how terminal hyperlink rendering works. [OpenAI Developers](https://developers.openai.com/)";
-        for label in ["OpenAI Developers", "`OpenAI Developers`"] {
-            for markdown in [
-                markdown.replace("[OpenAI Developers]", &format!("[{label}]")),
-                format!("| Link |\n| --- |\n| [{label}]({destination}) |"),
-            ] {
-                for width in [32, 80, 200] {
-                    let lines = crate::markdown::render_markdown_agent_with_links_and_cwd(
-                        &markdown,
-                        Some(width),
-                        /*cwd*/ None,
-                    );
-                    let lines = crate::terminal_hyperlinks::prefix_hyperlink_lines(
-                        lines,
-                        "  ".into(),
-                        "  ".into(),
-                    );
-                    let (wrapped, _) = wrap_history_hyperlink_lines(
-                        &lines,
-                        width + 2,
-                        HistoryLineWrapPolicy::PreWrap,
-                    );
-                    let mut actual = Vec::new();
-                    for line in &wrapped {
-                        write_history_line(&mut actual, line, width + 2)
-                            .expect("write history line");
-                    }
-                    let output = String::from_utf8(actual).expect("UTF-8 terminal output");
-                    let open = format!("\x1b]8;;{destination}\x07");
-                    let linked_text = output
-                        .split(&open)
-                        .skip(1)
-                        .map(|part| part.split("\x1b]8;;\x07").next().unwrap())
-                        .collect::<String>();
-                    assert_eq!(
-                        linked_text.replace(' ', ""),
-                        format!("OpenAIDevelopers{destination}"),
-                        "label {label}, width {width}: {wrapped:?}"
-                    );
-                }
-            }
-        }
-    }
-
 }

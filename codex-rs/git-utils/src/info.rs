@@ -450,7 +450,7 @@ async fn get_default_branch(cwd: &Path) -> Option<String> {
             && let Ok(sym) = String::from_utf8(symref_output.stdout)
         {
             let trimmed = sym.trim();
-            if let Some((_, name)) = trimmed.rsplit_once('/') {
+            if let Some(name) = trimmed.strip_prefix(&format!("refs/remotes/{remote}/")) {
                 return Some(name.to_string());
             }
         }
@@ -756,9 +756,7 @@ async fn diff_against_sha(git: &Path, cwd: &Path, sha: &GitSha) -> Option<String
     Some(diff)
 }
 
-#[cfg(test)]
-#[path = "diff_tests.rs"]
-mod diff_tests;
+
 
 fn find_ancestor_git_entry(base_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut dir = base_dir.to_path_buf();

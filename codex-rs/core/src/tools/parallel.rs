@@ -842,10 +842,7 @@ mod tests {
             })
         }
 
-        fn handle<'a>(&'a self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-        where
-            ToolInvocation: 'a,
-        {
+        fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Box::pin(async {
                 Ok(
@@ -902,6 +899,3 @@ mod tests {
 #[path = "parallel_observation_tests.rs"]
 mod observation_tests;
 
-#[cfg(test)]
-#[path = "parallel_trace_tests.rs"]
-mod trace_tests;

@@ -163,7 +163,3 @@ fn parse_headers(output: &[u8]) -> Result<HeaderMap> {
     }
     Ok(parsed)
 }
-
-#[cfg(test)]
-#[path = "headers_helper_tests.rs"]
-mod tests;

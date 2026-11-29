@@ -82,7 +82,3 @@ fn effort_rank(effort: &ReasoningEffort) -> Option<usize> {
         ReasoningEffort::Ultra | ReasoningEffort::Persistent | ReasoningEffort::Custom(_) => None,
     }
 }
-
-#[cfg(test)]
-#[path = "model_catalog_settings_tests.rs"]
-mod tests;

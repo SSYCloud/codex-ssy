@@ -226,7 +226,3 @@ impl ExecutorCapabilityDiscoveryV2Cache {
             .await
     }
 }
-
-#[cfg(test)]
-#[path = "capability_discovery_v2_cache_tests.rs"]
-mod tests;

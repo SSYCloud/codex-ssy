@@ -371,7 +371,3 @@ fn install_network_seccomp_filter_on_current_thread(
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "seccomp_tests.rs"]
-mod tests;

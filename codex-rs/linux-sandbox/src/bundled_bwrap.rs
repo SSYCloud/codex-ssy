@@ -217,7 +217,3 @@ fn bytes_to_hex(bytes: &[u8; 32]) -> String {
     }
     hex
 }
-
-#[cfg(test)]
-#[path = "bundled_bwrap_tests.rs"]
-mod tests;

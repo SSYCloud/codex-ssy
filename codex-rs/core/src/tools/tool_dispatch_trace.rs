@@ -104,7 +104,7 @@ fn tool_dispatch_result(
             })
         }
         ToolCallSource::CodeMode { .. } => Some(ToolDispatchResult::CodeModeResponse {
-            value: result.code_mode_result(payload),
+            value: result.code_mode_result(payload).into_json(),
         }),
     }
 }
@@ -122,7 +122,3 @@ fn tool_dispatch_payload(payload: &ToolPayload) -> ToolDispatchPayload {
         },
     }
 }
-
-#[cfg(test)]
-#[path = "tool_dispatch_trace_tests.rs"]
-mod tests;

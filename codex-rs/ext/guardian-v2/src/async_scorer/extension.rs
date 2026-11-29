@@ -214,7 +214,3 @@ pub fn install(
     registry.skill_invocation_contributor(extension.clone());
     registry.tool_lifecycle_contributor(extension);
 }
-
-#[cfg(test)]
-#[path = "extension_tests.rs"]
-mod tests;

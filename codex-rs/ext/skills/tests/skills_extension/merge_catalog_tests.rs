@@ -86,25 +86,11 @@ impl MergeHarness {
         cloud: StaticSkillProvider,
         config: TestConfig,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::with_metrics(executor, cloud, config, /*metrics*/ None).await
-    }
-
-    async fn with_metrics(
-        executor: StaticSkillProvider,
-        cloud: StaticSkillProvider,
-        config: TestConfig,
-        metrics: Option<MetricsClient>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
         let providers = SkillProviders::new()
             .with_executor_provider(Arc::new(executor))
             .with_cloud_provider(Arc::new(cloud));
         let mut builder = ExtensionRegistryBuilder::new();
-        install_with_providers_and_metrics(
-            &mut builder,
-            providers,
-            metrics,
-            skills_extension_config,
-        );
+        install_with_providers(&mut builder, providers, skills_extension_config);
         let harness = Self {
             registry: builder.build(),
             catalog_metrics: Arc::default(),
@@ -147,10 +133,7 @@ impl MergeHarness {
         Ok(harness)
     }
 
-    async fn tools(
-        &self,
-        step: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    async fn tools(&self, step: &ExtensionData) -> Vec<Arc<dyn ToolExecutor>> {
         step.get_or_init(|| self.catalog_metrics.clone() as Arc<dyn ExtensionMetrics>);
         if let Some(snapshots) = &self.snapshots {
             step.insert(snapshots.clone());
@@ -234,7 +217,7 @@ impl MergeHarness {
 }
 
 pub(super) async fn call_tool(
-    tools: &[Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>],
+    tools: &[Arc<dyn ToolExecutor>],
     name: &str,
     arguments: Value,
 ) -> Result<Value, FunctionCallError> {
@@ -242,7 +225,7 @@ pub(super) async fn call_tool(
 }
 
 async fn call_tool_with_budget(
-    tools: &[Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>],
+    tools: &[Arc<dyn ToolExecutor>],
     name: &str,
     arguments: Value,
     truncation_policy: TruncationPolicy,

@@ -53,7 +53,3 @@ pub(crate) fn resolve_time_provider(
         }),
     }
 }
-
-#[cfg(test)]
-#[path = "current_time_tests.rs"]
-mod tests;

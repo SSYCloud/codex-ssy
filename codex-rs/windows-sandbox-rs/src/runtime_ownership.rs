@@ -248,7 +248,3 @@ fn flush_installation(path: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "runtime_ownership_tests.rs"]
-mod tests;

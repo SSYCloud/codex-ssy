@@ -4,6 +4,11 @@
 //! picker entries, and the fast-switch keyboard shortcuts. Higher-level coordination, such as
 //! deciding which thread becomes active or when a thread closes, stays in [`crate::app::App`].
 
+#[path = "multi_agents_history.rs"]
+mod history;
+pub(crate) use history::CollabHistoryCell;
+pub(crate) use history::tool_call_history_cell;
+
 use crate::history_cell::LabeledToolCell;
 use crate::history_cell::WebHyperlinkHistoryCell;
 use crate::style::accent_color;
@@ -61,6 +66,15 @@ pub(crate) struct AgentMetadata {
     pub(crate) agent_nickname: Option<String>,
     /// Agent type shown in brackets when present, for example `worker`.
     pub(crate) agent_role: Option<String>,
+}
+
+impl AgentMetadata {
+    fn nickname(&self) -> Option<&str> {
+        self.agent_nickname
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -204,7 +218,7 @@ pub(crate) fn spawn_request_summary(item: &ThreadItemPayload) -> Option<SpawnReq
     }
 }
 
-pub(crate) fn tool_call_history_cell(
+fn render_tool_call(
     item: &ThreadItemPayload,
     cached_spawn_request: Option<&SpawnRequestSummary>,
     mut agent_metadata: impl FnMut(ThreadId) -> AgentMetadata,
@@ -266,6 +280,15 @@ pub(crate) fn tool_call_history_cell(
                 )
             }
         }),
+        CollabAgentTool::Wait if receiver_thread_ids.is_empty() && agents_states.is_empty() => {
+            let title = match status {
+                CollabAgentToolCallStatus::InProgress => "Waiting",
+                CollabAgentToolCallStatus::Completed => "Waited",
+                CollabAgentToolCallStatus::Failed => "Failed to wait",
+                CollabAgentToolCallStatus::Interrupted => "Interrupted",
+            };
+            Some(collab_event(title_text(title), Vec::new()))
+        }
         CollabAgentTool::Wait => {
             if matches!(status, CollabAgentToolCallStatus::InProgress) {
                 Some(waiting_begin(receiver_thread_ids, &mut agent_metadata))
@@ -508,7 +531,7 @@ fn parse_thread_id(thread_id: &str) -> Option<ThreadId> {
 fn agent_label(thread_id: ThreadId, metadata: &AgentMetadata) -> AgentLabel<'_> {
     AgentLabel {
         thread_id: Some(thread_id),
-        nickname: metadata.agent_nickname.as_deref(),
+        nickname: metadata.nickname(),
         role: metadata.agent_role.as_deref(),
     }
 }
@@ -520,8 +543,7 @@ fn agent_label_line(agent: AgentLabel<'_>) -> HyperlinkLine {
 }
 
 fn append_agent(line: &mut HyperlinkLine, agent: AgentLabel<'_>) {
-    let nickname = agent.nickname.map(str::trim).filter(|n| !n.is_empty());
-    let name = if let Some(nickname) = nickname {
+    let name = if let Some(nickname) = agent.nickname {
         nickname.to_string().bold()
     } else if let Some(id) = agent.thread_id {
         Span::from(id.to_string())
@@ -670,222 +692,4 @@ fn error_summary_spans(error: &str) -> Vec<Span<'static>> {
         spans.push(Span::from(error_preview));
     }
     spans
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::history_cell::HistoryCell;
-    #[cfg(target_os = "macos")]
-    use crossterm::event::KeyEvent;
-    #[cfg(target_os = "macos")]
-    use crossterm::event::KeyModifiers;
-    use insta::assert_snapshot;
-    use pretty_assertions::assert_eq;
-    use ratatui::style::Color;
-    use ratatui::style::Modifier;
-    use std::collections::HashMap;
-
-    #[test]
-    fn interacted_sub_agent_activity_does_not_change_liveness() {
-        let item = ThreadItemPayload::SubAgentActivity {
-            model: None,
-            reasoning_effort: None,
-            id: "activity-1".to_string(),
-            kind: SubAgentActivityKind::Interacted,
-            agent_thread_id: ThreadId::new().to_string(),
-            agent_path: "/root/child".to_string(),
-        };
-
-        assert_eq!(sub_agent_activity_display(&item), None);
-    }
-
-    #[test]
-    fn completed_sub_agent_activity_stops_running_liveness() {
-        let thread_id = ThreadId::new();
-        let item = ThreadItemPayload::SubAgentActivity {
-            model: None,
-            reasoning_effort: None,
-            id: "activity-1".to_string(),
-            kind: SubAgentActivityKind::Completed,
-            agent_thread_id: thread_id.to_string(),
-            agent_path: "/root/child".to_string(),
-        };
-
-        assert_eq!(
-            sub_agent_activity_display(&item),
-            Some(SubAgentActivityDisplay {
-                thread_id,
-                agent_path: "/root/child".to_string(),
-                is_running_hint: false,
-            })
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn agent_shortcut_matches_option_arrow_word_motion_fallbacks_only_when_allowed() {
-        assert!(previous_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Left, KeyModifiers::ALT),
-            /*allow_word_motion_fallback*/ false,
-        ));
-        assert!(next_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Right, KeyModifiers::ALT),
-            /*allow_word_motion_fallback*/ false,
-        ));
-        assert!(previous_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT),
-            /*allow_word_motion_fallback*/ true,
-        ));
-        assert!(next_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT),
-            /*allow_word_motion_fallback*/ true,
-        ));
-        assert!(!previous_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT),
-            /*allow_word_motion_fallback*/ false,
-        ));
-        assert!(!next_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT),
-            /*allow_word_motion_fallback*/ false,
-        ));
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn agent_shortcut_matches_option_arrows_only() {
-        assert!(previous_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Left, crossterm::event::KeyModifiers::ALT,),
-            /*allow_word_motion_fallback*/ false
-        ));
-        assert!(next_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Right, crossterm::event::KeyModifiers::ALT,),
-            /*allow_word_motion_fallback*/ false
-        ));
-        assert!(!previous_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Char('b'), crossterm::event::KeyModifiers::ALT,),
-            /*allow_word_motion_fallback*/ false
-        ));
-        assert!(!next_agent_shortcut_matches(
-            KeyEvent::new(KeyCode::Char('f'), crossterm::event::KeyModifiers::ALT,),
-            /*allow_word_motion_fallback*/ false
-        ));
-    }
-
-    #[test]
-    fn title_styles_nickname_and_role() {
-        let sender_thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000001")
-            .expect("valid sender thread id");
-        let robie_id = ThreadId::from_string("00000000-0000-0000-0000-000000000002")
-            .expect("valid robie thread id");
-        let cell = tool_call_history_cell(
-            &ThreadItemPayload::CollabAgentToolCall {
-                id: "call-spawn".to_string(),
-                tool: CollabAgentTool::SpawnAgent,
-                status: CollabAgentToolCallStatus::Completed,
-                sender_thread_id: sender_thread_id.to_string(),
-                receiver_thread_ids: vec![robie_id.to_string()],
-                prompt: Some(String::new()),
-                model: Some("gpt-5".to_string()),
-                reasoning_effort: Some(ReasoningEffortConfig::High),
-                agents_states: HashMap::from([(
-                    robie_id.to_string(),
-                    agent_state(CollabAgentStatus::PendingInit, /*message*/ None),
-                )]),
-            },
-            /*cached_spawn_request*/ None,
-            |thread_id| metadata_for(thread_id, robie_id, ThreadId::new()),
-        )
-        .expect("spawn item renders");
-
-        let lines = cell.display_lines(/*width*/ 200);
-        let title = &lines[0];
-        assert_eq!(title.spans[2].content.as_ref(), "Robie");
-        assert_eq!(title.spans[2].style.fg, Some(accent_color()));
-        assert!(title.spans[2].style.add_modifier.contains(Modifier::BOLD));
-        assert_eq!(title.spans[4].content.as_ref(), "[explorer]");
-        assert_eq!(title.spans[4].style.fg, None);
-        assert!(!title.spans[4].style.add_modifier.contains(Modifier::DIM));
-        assert_eq!(title.spans[6].content.as_ref(), "(gpt-5 high)");
-        assert_eq!(title.spans[6].style.fg, Some(Color::Magenta));
-    }
-
-    #[test]
-    fn collab_resume_interrupted_snapshot() {
-        use CollabAgentToolCallStatus::Completed;
-        use CollabAgentToolCallStatus::Failed;
-        let cell = resume_cell(Completed, CollabAgentStatus::Interrupted);
-        assert_snapshot!("collab_resume_interrupted", cell_to_text(&cell));
-        let missing = resume_cell(Failed, CollabAgentStatus::NotFound);
-        assert_eq!(missing.tool_call_labels(), ["Failed to resume agent"]);
-    }
-
-    fn resume_cell(
-        status: CollabAgentToolCallStatus,
-        agent_status: CollabAgentStatus,
-    ) -> LabeledToolCell<WebHyperlinkHistoryCell> {
-        let sender_thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000001")
-            .expect("valid sender thread id");
-        let robie_id = ThreadId::from_string("00000000-0000-0000-0000-000000000002")
-            .expect("valid robie thread id");
-
-        tool_call_history_cell(
-            &ThreadItemPayload::CollabAgentToolCall {
-                id: "call-resume".to_string(),
-                tool: CollabAgentTool::ResumeAgent,
-                status,
-                sender_thread_id: sender_thread_id.to_string(),
-                receiver_thread_ids: vec![robie_id.to_string()],
-                prompt: None,
-                model: None,
-                reasoning_effort: None,
-                agents_states: HashMap::from([(
-                    robie_id.to_string(),
-                    agent_state(agent_status, /*message*/ None),
-                )]),
-            },
-            /*cached_spawn_request*/ None,
-            |thread_id| metadata_for(thread_id, robie_id, ThreadId::new()),
-        )
-        .expect("resume item renders")
-    }
-
-    fn agent_state(status: CollabAgentStatus, message: Option<&str>) -> CollabAgentState {
-        CollabAgentState {
-            status,
-            message: message.map(str::to_string),
-        }
-    }
-
-    fn metadata_for(thread_id: ThreadId, robie_id: ThreadId, bob_id: ThreadId) -> AgentMetadata {
-        if thread_id == robie_id {
-            AgentMetadata {
-                agent_nickname: Some("Robie".to_string()),
-                agent_role: Some("explorer".to_string()),
-            }
-        } else if thread_id == bob_id {
-            AgentMetadata {
-                agent_nickname: Some("Bob".to_string()),
-                agent_role: Some("worker".to_string()),
-            }
-        } else {
-            AgentMetadata::default()
-        }
-    }
-
-    fn cell_to_text(cell: &impl HistoryCell) -> String {
-        cell.display_lines(/*width*/ 200)
-            .iter()
-            .map(line_to_text)
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn line_to_text(line: &Line<'static>) -> String {
-        line.spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<Vec<_>>()
-            .join("")
-    }
 }

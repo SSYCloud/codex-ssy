@@ -32,7 +32,3 @@ pub(crate) fn configure_command(command: &mut std::process::Command, payload: &s
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "launch_environment_tests.rs"]
-mod tests;

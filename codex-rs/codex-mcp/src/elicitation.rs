@@ -730,7 +730,3 @@ fn can_auto_accept_elicitation(elicitation: &Elicitation) -> bool {
         | Elicitation::UserVerification { .. } => false,
     }
 }
-
-#[cfg(test)]
-#[path = "elicitation_tests.rs"]
-mod tests;

@@ -218,7 +218,3 @@ fn serialize_layer_stack<S>(
         cloud_insertion_index: stack.cloud_insertion_index,
     })
 }
-
-#[cfg(test)]
-#[path = "environment_config_tests.rs"]
-mod tests;

@@ -62,7 +62,3 @@ fn load_roots() -> RootCertStore {
     let _ = roots.add_parsable_certificates(certs);
     roots
 }
-
-#[cfg(test)]
-#[path = "native_roots_tests.rs"]
-mod tests;

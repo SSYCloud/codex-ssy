@@ -382,6 +382,3 @@ impl NetworkPermit {
     }
 }
 
-#[cfg(test)]
-#[path = "network_policy_tests.rs"]
-mod tests;

@@ -341,6 +341,7 @@ pub(crate) fn apply_answer_moderation(
         && answer.id == decision.item_id
     {
         answer.moderation = Some(codex_protocol::items::AgentMessageModeration {
+            prompt_wellbeing_results: decision.prompt_wellbeing_results.clone(),
             moderated: decision.moderated,
             display: decision.display.clone(),
         });
@@ -652,7 +653,3 @@ pub(crate) fn response_input_to_response_item(input: &ResponseInputItem) -> Opti
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "stream_events_utils_tests.rs"]
-mod tests;

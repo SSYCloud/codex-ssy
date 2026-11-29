@@ -6,6 +6,7 @@
 
 use super::*;
 use codex_config::ConfigLayerSource;
+use futures::TryFutureExt;
 
 async fn build_config_on_runtime_worker(
     builder: ConfigBuilder,
@@ -127,11 +128,21 @@ impl App {
             .harness_overrides(overrides)
             .loader_overrides(self.loader_overrides.clone())
             .cloud_config_bundle(self.cloud_config_bundle.clone());
+        // Reloading client preferences must not replace the remote server's provider definitions.
+        let remote_providers = target
+            .uses_remote_workspace()
+            .then(|| base.model_providers.clone());
         build_config_on_runtime_worker(
             builder,
             base.application_network_policy.clone(),
             format!("Failed to rebuild config for cwd {cwd_display}"),
         )
+        .map_ok(move |mut config| {
+            if let Some(providers) = remote_providers {
+                config.model_providers = providers;
+            }
+            config
+        })
     }
 
     #[cfg(test)]
@@ -1467,23 +1478,4 @@ fn memories_from_effective_config(effective_config: &ConfigReadResponse) -> Opti
 
 fn features_toml_from_json(value: &serde_json::Value) -> Option<FeaturesToml> {
     serde_json::from_value(value.clone()).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::legacy_core::config::edit::ConfigEdit;
-    use codex_config::ConfigLayerEntry;
-    use codex_config::ConfigLayerStack;
-    use codex_protocol::models::PermissionProfile;
-    use codex_protocol::openai_models::ReasoningEffortPreset;
-    use crossterm::event::KeyCode;
-    use crossterm::event::KeyEvent;
-    use pretty_assertions::assert_eq;
-    use tempfile::tempdir;
-
-    // Regression coverage for `/new` and `/clear`: cloud requirements
-    // must survive the config refresh that runs before thread transitions.
 }

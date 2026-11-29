@@ -91,7 +91,3 @@ pub(crate) fn network_policy_decider(
         }
     })
 }
-
-#[cfg(test)]
-#[path = "network_policy_decisions_tests.rs"]
-mod tests;

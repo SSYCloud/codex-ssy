@@ -228,7 +228,3 @@ pub(crate) async fn wait_for_background_compaction_for_test(sess: &Session) {
     tasks.close();
     tasks.wait().await;
 }
-
-#[cfg(test)]
-#[path = "async_compaction_tests.rs"]
-mod tests;

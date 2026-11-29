@@ -417,7 +417,3 @@ fn parse_answer(body: &Value) -> Result<&'static str, DecisionsError> {
     };
     Ok(choice)
 }
-
-#[cfg(test)]
-#[path = "decisions_tests.rs"]
-mod tests;

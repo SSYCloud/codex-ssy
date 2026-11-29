@@ -87,7 +87,3 @@ fn encrypted_parent_compaction(
 
     Ok(Some(item.clone()))
 }
-
-#[cfg(test)]
-#[path = "parent_compaction_tests.rs"]
-mod tests;

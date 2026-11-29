@@ -245,7 +245,7 @@ fn shengsuanyun_model_to_model_info(model: ShengSuanYunModel) -> ModelInfo {
         availability_nux: None,
         upgrade: None,
         model_messages: Some(ModelMessages {
-            instructions_template: Some(BASE_INSTRUCTIONS.to_string()),
+            instructions_template: Some(BASE_INSTRUCTIONS.into()),
             ..Default::default()
         }),
         include_skills_usage_instructions: false,

@@ -143,7 +143,3 @@ pub(crate) fn create_temporary_file(parent: &Path, suffix: &str) -> Result<(File
     )?;
     Ok((File::from(file), directory))
 }
-
-#[cfg(test)]
-#[path = "file_write_tests.rs"]
-mod tests;

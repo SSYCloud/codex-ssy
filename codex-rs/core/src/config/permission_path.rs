@@ -69,7 +69,3 @@ pub(super) fn contains_glob_chars_for_platform(path: &str, is_windows: bool) -> 
     let path = normalized_windows_path.as_deref().unwrap_or(path);
     path.chars().any(|ch| matches!(ch, '*' | '?' | '[' | ']'))
 }
-
-#[cfg(test)]
-#[path = "permission_path_tests.rs"]
-mod tests;

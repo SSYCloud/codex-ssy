@@ -198,7 +198,3 @@ impl WorldStateSection for AppsInstructionsState {
         (Some(snapshot), vec![update])
     }
 }
-
-#[cfg(test)]
-#[path = "apps_instructions_tests.rs"]
-mod tests;

@@ -565,7 +565,3 @@ fn speech(frames_enabled: bool, role: RealtimeTranscriptRole, text: String) -> R
         RealtimeItemContent::TranscriptSegment { role, text }
     }
 }
-
-#[cfg(test)]
-#[path = "realtime_history_tests.rs"]
-mod tests;

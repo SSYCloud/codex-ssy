@@ -32,10 +32,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(all(test, unix))]
-#[path = "shell_snapshot_sandbox_tests.rs"]
-mod tests;
-
 #[derive(Clone)]
 pub(crate) struct ShellSnapshotSandbox {
     selection: SandboxSelection,

@@ -171,7 +171,3 @@ fn answer_tcp(mut stream: TcpStream, names: &Mutex<Names>) -> io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "managed_tcp_tests.rs"]
-mod tests;

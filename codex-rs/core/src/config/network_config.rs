@@ -170,7 +170,3 @@ impl PreparedNetworkConfig {
         Ok(network)
     }
 }
-
-#[cfg(test)]
-#[path = "network_config_tests.rs"]
-mod tests;

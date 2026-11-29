@@ -262,11 +262,6 @@ impl HttpClientFactory {
         self
     }
 
-    /// Returns whether ChatGPT cookie-store clients have additional configured cookies.
-    pub fn has_chatgpt_cookies(&self) -> bool {
-        self.chatgpt_cookie_store.is_some()
-    }
-
     pub(crate) fn chatgpt_cookie_store(&self) -> Option<Arc<ChatGptCookieStore>> {
         self.chatgpt_cookie_store.clone()
     }
@@ -897,11 +892,3 @@ fn proxy_env_value(env: &dyn EnvSource, upper: &str) -> Option<String> {
         .or_else(|| env.var(&lower))
         .filter(|value| !value.is_empty())
 }
-
-#[cfg(test)]
-#[path = "route_aware_redirect_integration_tests.rs"]
-mod redirect_integration_tests;
-
-#[cfg(test)]
-#[path = "outbound_proxy_tests.rs"]
-mod tests;

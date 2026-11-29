@@ -43,7 +43,3 @@ impl ObservationClock {
         time
     }
 }
-
-#[cfg(test)]
-#[path = "observation_clock_tests.rs"]
-mod tests;

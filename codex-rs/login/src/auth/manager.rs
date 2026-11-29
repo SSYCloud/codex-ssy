@@ -3298,6 +3298,19 @@ impl AuthManager {
         self.install_external_auth(external_auth).await
     }
 
+    async fn with_initial_external_auth(
+        mut self,
+        external_auth: Arc<dyn ExternalAuth>,
+    ) -> Result<Self, RefreshTokenError> {
+        // Hydrate startup credentials before this manager is shared. Initial WIF
+        // selection must not revoke policy composed for those credentials.
+        let owns_network_policy = self.owns_network_policy;
+        self.owns_network_policy = false;
+        self.install_external_auth(external_auth).await?;
+        self.owns_network_policy = owns_network_policy;
+        Ok(self)
+    }
+
     async fn install_external_auth(
         &self,
         external_auth: Arc<dyn ExternalAuth>,
@@ -3495,13 +3508,12 @@ impl AuthManager {
         manager.owns_network_policy =
             matches!(network_policy_ownership, NetworkPolicyOwnership::Primary);
         manager.workload_identity_selected = external_auth.is_some();
-        let manager = Arc::new(manager);
         if let Some(external_auth) = external_auth {
-            manager
-                .install_external_auth(Arc::new(external_auth))
+            manager = manager
+                .with_initial_external_auth(Arc::new(external_auth))
                 .await?;
         }
-        Ok(manager)
+        Ok(Arc::new(manager))
     }
 
     pub fn unauthorized_recovery(self: &Arc<Self>) -> UnauthorizedRecovery {
@@ -3647,12 +3659,8 @@ impl AuthManager {
                             "Token data is not available.",
                         ))
                     })?;
-                    Box::pin(self.refresh_and_persist_chatgpt_token(
-                        chatgpt_auth,
-                        token_data,
-                        reason,
-                    ))
-                    .await
+                    self.refresh_and_persist_chatgpt_token(chatgpt_auth, token_data, reason)
+                        .await
                 }
                 Some(
                     CodexAuth::ApiKey(_)
@@ -3821,9 +3829,19 @@ impl AuthManager {
         .map_err(|error| external_auth.classify_error(std::io::Error::other(error)))
     }
 
+    // Erase the future's type so callers share the code that polls it.
+    fn refresh_and_persist_chatgpt_token<'a>(
+        &'a self,
+        auth: &'a ChatgptAuth,
+        tokens: TokenData,
+        reason: RefreshReason,
+    ) -> Pin<Box<dyn Future<Output = Result<(), RefreshTokenError>> + Send + 'a>> {
+        Box::pin(self.refresh_and_persist_chatgpt_token_impl(auth, tokens, reason))
+    }
+
     // Refreshes ChatGPT OAuth tokens, persists the updated auth state, and
     // reloads the in-memory cache so callers immediately observe new tokens.
-    async fn refresh_and_persist_chatgpt_token(
+    async fn refresh_and_persist_chatgpt_token_impl(
         &self,
         auth: &ChatgptAuth,
         tokens: TokenData,

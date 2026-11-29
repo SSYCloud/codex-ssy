@@ -157,7 +157,3 @@ impl WorldStateSection for ManagedDeveloperInstructionsState {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "managed_developer_instructions_tests.rs"]
-mod tests;

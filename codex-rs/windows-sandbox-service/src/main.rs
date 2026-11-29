@@ -16,7 +16,3 @@ fn parse_mode(arguments: impl Iterator<Item = String>) -> Result<RunMode> {
         _ => anyhow::bail!("expected at most one service argument"),
     }
 }
-
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;

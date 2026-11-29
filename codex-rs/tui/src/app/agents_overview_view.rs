@@ -9,6 +9,7 @@ pub(super) mod command_center;
 mod grouping;
 
 pub(super) use grouping::AgentsOverviewGrouping;
+use grouping::WorkspaceGroups;
 use grouping::model_name;
 
 use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
@@ -135,10 +136,8 @@ struct AgentsOverviewProjectGroup {
 }
 
 impl AgentsOverviewProjectGroup {
-    fn for_thread(thread: &Thread, worktrees_enabled: bool) -> Self {
-        if worktrees_enabled
-            && let Some(identity) = codex_git_utils::repository_identity(thread.cwd.as_path())
-        {
+    fn for_cwd(cwd: &Path, worktrees_enabled: bool) -> Self {
+        if worktrees_enabled && let Some(identity) = codex_git_utils::repository_identity(cwd) {
             Self {
                 key: (
                     identity.common_dir.into_path_buf(),
@@ -148,8 +147,8 @@ impl AgentsOverviewProjectGroup {
             }
         } else {
             Self {
-                key: (thread.cwd.to_path_buf(), PathBuf::new()),
-                heading: thread.cwd.to_path_buf(),
+                key: (cwd.to_path_buf(), PathBuf::new()),
+                heading: cwd.to_path_buf(),
             }
         }
     }
@@ -177,6 +176,7 @@ pub(super) struct OpeningTask {
 
 #[derive(Default)]
 pub(super) struct AgentsOverviewViewState {
+    workspace_groups: WorkspaceGroups,
     row_hits: Vec<(RowTarget, Rect)>,
     scroll: usize,
     page_height: usize,
@@ -249,6 +249,10 @@ impl AgentsOverviewViewState {
             })
     }
 
+    fn task_actions_blocked(&self) -> bool {
+        self.connection_notice.is_some() || self.creating_worktree || self.removal.is_some()
+    }
+
     pub(super) fn editing_metadata(&self) -> bool {
         self.searching || self.rename_target.is_some()
     }
@@ -258,6 +262,7 @@ pub(super) struct AgentsOverviewView {
     pub(super) dock_motion: Option<(crate::motion::MotionMode, crate::tui::FrameRequester)>,
     /// Some when shown beside the conversation. The value records keyboard focus.
     pub(super) dock_focused: Option<bool>,
+    pub(super) hint_focus: crate::footer_hint::HintFocus,
     use_theme_colors: bool,
     pub(super) rows: Vec<AgentsOverviewRow>,
     project_groups: Vec<AgentsOverviewProjectGroup>,
@@ -296,14 +301,8 @@ impl AgentsOverviewView {
             })
             .or_else(|| rows.iter().position(|row| row.is_current))
             .unwrap_or(0);
-        let project_groups = rows
-            .iter()
-            .map(|row| AgentsOverviewProjectGroup::for_thread(&row.thread, worktrees_enabled))
-            .collect();
-        let directory_group_keys = rows
-            .iter()
-            .map(|row| directory_group_key(row.thread.cwd.as_path(), worktrees_enabled))
-            .collect();
+        let (project_groups, directory_group_keys) =
+            WorkspaceGroups::for_rows(&state, &rows, worktrees_enabled, &app_event_tx);
         let center_shortcut_keys = crate::keymap::keymap_action_ids()
             .filter(|action| matches!(action.context, KeymapContext::List | KeymapContext::Agents))
             .flat_map(|action| {
@@ -338,6 +337,7 @@ impl AgentsOverviewView {
         let mut view = Self {
             dock_motion: None,
             dock_focused: None,
+            hint_focus: crate::footer_hint::HintFocus::Active,
             editor_keymap: keymap.clone(),
             use_theme_colors,
             rows,
@@ -484,6 +484,7 @@ impl AgentsOverviewView {
             self.load_search_matches(/*additional*/ 10);
             return;
         }
+
         if self.selected == usize::MAX && self.state().has_more {
             if !self.state().loading {
                 self.state().loading = true;
@@ -798,17 +799,18 @@ impl BottomPaneView for AgentsOverviewView {
                 if state.searching {
                     drop(state);
                     self.on_ctrl_c();
+                    return;
                 } else {
                     state.browse_selection = self.rows.get(self.selected).map(|row| row.thread_id);
                     state.searching = true;
                 }
             }
+            drop(state);
+            self.reconcile_command_center_selection();
             return;
         }
 
-        if (self.state().connection_notice.is_some()
-            || self.state().creating_worktree
-            || self.state().removal.is_some())
+        if self.state().task_actions_blocked()
             && self.keymap.action_for(key) != Some(ListAction::Cancel)
         {
             match self.keymap.action_for(key) {
@@ -817,11 +819,8 @@ impl BottomPaneView for AgentsOverviewView {
                 Some(action @ (ListAction::PageUp | ListAction::PageDown)) => {
                     self.page_selection(action)
                 }
-                Some(ListAction::JumpTop) => {
-                    self.selected = self.visible_indices().first().copied().unwrap_or(0);
-                }
-                Some(ListAction::JumpBottom) => {
-                    self.selected = self.visible_indices().last().copied().unwrap_or(0);
+                Some(action @ (ListAction::JumpTop | ListAction::JumpBottom)) => {
+                    self.jump_selection(action)
                 }
                 _ => {}
             }
@@ -943,16 +942,11 @@ impl BottomPaneView for AgentsOverviewView {
             match action {
                 ListAction::MoveUp => self.move_selection(/*forward*/ false),
                 ListAction::MoveDown => self.move_selection(/*forward*/ true),
-                ListAction::JumpTop => {
-                    self.selected = self.visible_indices().first().copied().unwrap_or(0);
-                }
-                ListAction::JumpBottom => {
-                    self.selected = self.visible_indices().last().copied().unwrap_or(0);
-                }
+                ListAction::JumpTop | ListAction::JumpBottom => self.jump_selection(action),
                 ListAction::Accept => self.activate(),
                 ListAction::Cancel => {
-                    if self.can_return_to_chat
-                        && matches!(self.on_ctrl_c(), CancellationEvent::NotHandled)
+                    if matches!(self.on_ctrl_c(), CancellationEvent::NotHandled)
+                        && self.can_return_to_chat
                     {
                         self.state().completion = Some(ViewCompletion::Cancelled);
                     }

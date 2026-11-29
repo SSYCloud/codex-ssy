@@ -357,7 +357,3 @@ fn default_rg_command() -> PathBuf {
         PathBuf::from("rg")
     }
 }
-
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;

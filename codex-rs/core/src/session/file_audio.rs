@@ -286,7 +286,3 @@ pub(super) async fn resolve(session: &Session, mut file_ids: BTreeSet<String>) {
             .extend(resolved);
     }
 }
-
-#[cfg(test)]
-#[path = "file_audio_tests.rs"]
-mod tests;

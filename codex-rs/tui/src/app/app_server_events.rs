@@ -316,6 +316,14 @@ impl App {
             return;
         }
         self.handle_agent_picker_visibility_notification(app_server_client, &notification);
+        if let ServerNotificationThreadTarget::Thread(id) = target {
+            self.observe_side_chat_notification(
+                app_server_client,
+                &notification,
+                id,
+                /*displayed*/ true,
+            );
+        }
 
         if let ServerNotification::ThreadStarted(started) = &notification
             && let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
@@ -467,6 +475,8 @@ impl App {
                     .auth_mode
                     .is_some_and(AuthMode::has_chatgpt_account);
                 self.account_email_request_id = None;
+                self.chat_widget.clear_account_models();
+                self.model_catalog = self.chat_widget.model_catalog();
                 self.chat_widget.update_account_state(
                     account_display,
                     notification.plan_type,

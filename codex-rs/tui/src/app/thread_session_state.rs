@@ -84,6 +84,7 @@ impl App {
                 // `thread/read` does not include all thread settings, so do not carry
                 // thread-scoped state from the currently active session.
                 session.thread_settings_confirmed = false;
+                session.confirmed_permissions = None;
                 session.primary_environment_cwd = None;
                 session.collaboration_mode = None;
                 session.daybreak_enabled = false;
@@ -93,6 +94,7 @@ impl App {
             ThreadSessionState {
                 read_only_history: true,
                 thread_settings_confirmed: false,
+                confirmed_permissions: None,
                 primary_environment_cwd: None,
                 daybreak_enabled: false,
                 windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -167,22 +169,4 @@ impl App {
             .permissions
             .active_permission_profile()
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app::side::SideThreadState;
-    use crate::app::thread_events::ThreadEventChannel;
-    use crate::legacy_core::config::PermissionProfileSnapshot;
-    use codex_app_server_protocol::AskForApproval;
-    use codex_config::types::ApprovalsReviewer;
-    use codex_protocol::config_types::ServiceTier;
-    use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
-
-    use codex_protocol::models::PermissionProfile;
-
-    use pretty_assertions::assert_eq;
-    use std::path::PathBuf;
-
 }

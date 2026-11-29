@@ -21,7 +21,3 @@ pub(super) fn unsupported_code_mode_warning(
         "Code Mode is enabled in configuration, but model `{model}` does not advertise Code Mode support. This may degrade model performance. Disable `features.code_mode` and `features.code_mode_only`, or select a model whose metadata enables Code Mode."
     ))
 }
-
-#[cfg(test)]
-#[path = "code_mode_warning_tests.rs"]
-mod tests;

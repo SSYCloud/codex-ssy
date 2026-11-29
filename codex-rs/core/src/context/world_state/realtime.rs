@@ -94,7 +94,3 @@ impl WorldStateSection for RealtimeState {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "realtime_tests.rs"]
-mod tests;

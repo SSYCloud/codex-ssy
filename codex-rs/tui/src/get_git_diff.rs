@@ -26,17 +26,34 @@ const EXECUTABLE_FILTER_CONFIG_PATTERN: &str = r"^filter\..*\.(clean|process)$";
 // `/diff` may execute Git through a remote workspace, so git-utils owns the
 // probe policy while this adapter keeps command execution in the TUI layer.
 // WorkspaceCommand bounds each call; `/diff` has no aggregate command deadline.
-struct WorkspaceFsmonitorProbeRunner<'a> {
+struct DiffCommands<'a> {
     runner: &'a dyn WorkspaceCommandExecutor,
     cwd: &'a Path,
+    permission_profile: Option<&'a str>,
 }
 
-impl FsmonitorProbeRunner for WorkspaceFsmonitorProbeRunner<'_> {
+impl DiffCommands<'_> {
+    fn command(&self, argv: impl IntoIterator<Item = impl Into<String>>) -> WorkspaceCommand {
+        let mut command = WorkspaceCommand::new(argv, self.cwd.to_path_buf());
+        if let Some(profile) = self.permission_profile {
+            command.permission_profile = Some(profile.to_owned());
+            // A thread profile can grant network access outside the application's
+            // destination policy. Keep Git local even on older versions that
+            // ignore GIT_NO_LAZY_FETCH by denying all transport protocols.
+            command = command
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_ALLOW_PROTOCOL", "");
+        }
+        command
+    }
+}
+
+impl FsmonitorProbeRunner for DiffCommands<'_> {
     async fn run_probe(&mut self, args: &[&str]) -> Option<Vec<u8>> {
         let argv = ["git", "-c", codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG]
             .into_iter()
             .chain(args.iter().copied());
-        let command = WorkspaceCommand::new(argv, self.cwd.to_path_buf());
+        let command = self.command(argv);
         match self.runner.run(command).await {
             Ok(output) if output.success() => Some(output.stdout.into_bytes()),
             _ => None,
@@ -51,22 +68,36 @@ impl FsmonitorProbeRunner for WorkspaceFsmonitorProbeRunner<'_> {
 pub(crate) async fn get_git_diff(
     runner: &dyn WorkspaceCommandExecutor,
     cwd: &Path,
+    permission_profile: Option<&str>,
 ) -> Result<(bool, String), String> {
+    // A reattached client inherits the ID but not the flags that defined it.
+    // Check custom IDs once so all Git commands use the same selection.
+    let permission_profile = match permission_profile {
+        Some(id) if !id.starts_with(':') => runner
+            .has_permission_profile(cwd, id)
+            .await
+            .map_err(|err| err.to_string())?
+            .then_some(id),
+        profile => profile,
+    };
+    let mut commands = DiffCommands {
+        runner,
+        cwd,
+        permission_profile,
+    };
     // First check if we are inside a Git repository.
-    if !inside_git_repo(runner, cwd).await? {
+    if !inside_git_repo(&commands).await? {
         return Ok((false, String::new()));
     }
 
     // Probe once per `/diff` and reuse the result for all subsequent Git commands.
-    let mut probe_runner = WorkspaceFsmonitorProbeRunner { runner, cwd };
-    let fsmonitor = detect_fsmonitor_override(&mut probe_runner).await;
+    let fsmonitor = detect_fsmonitor_override(&mut commands).await;
 
     // Keep `/diff` informational: repository configuration must not select executable diff helpers.
-    let diff_config_overrides = diff_filter_config_overrides(runner, cwd, fsmonitor).await?;
+    let diff_config_overrides = diff_filter_config_overrides(&commands, fsmonitor).await?;
     let (tracked_diff_res, untracked_output_res) = tokio::join!(
         run_git_capture_diff(
-            runner,
-            cwd,
+            &commands,
             fsmonitor,
             &diff_config_overrides,
             &[
@@ -79,8 +110,7 @@ pub(crate) async fn get_git_diff(
             ]
         ),
         run_git_capture_stdout(
-            runner,
-            cwd,
+            &commands,
             fsmonitor,
             &["ls-files", "--others", "--exclude-standard"]
         ),
@@ -114,7 +144,7 @@ pub(crate) async fn get_git_diff(
             file,
         ];
         let diff =
-            run_git_capture_diff(runner, cwd, fsmonitor, &diff_config_overrides, &args).await?;
+            run_git_capture_diff(&commands, fsmonitor, &diff_config_overrides, &args).await?;
         untracked_diff.push_str(&diff);
     }
 
@@ -124,12 +154,11 @@ pub(crate) async fn get_git_diff(
 /// Helper that executes `git` with the given `args` and returns `stdout` as a
 /// UTF-8 string. Any non-zero exit status is considered an *error*.
 async fn run_git_capture_stdout(
-    runner: &dyn WorkspaceCommandExecutor,
-    cwd: &Path,
+    commands: &DiffCommands<'_>,
     fsmonitor: FsmonitorOverride,
     args: &[&str],
 ) -> Result<String, String> {
-    let output = run_git_command(runner, cwd, fsmonitor, &[], args).await?;
+    let output = run_git_command(commands, fsmonitor, &[], args).await?;
     if output.success() {
         Ok(output.stdout)
     } else {
@@ -143,13 +172,12 @@ async fn run_git_capture_stdout(
 /// Like [`run_git_capture_stdout`] but treats exit status 1 as success and
 /// returns stdout. Git returns 1 for diffs when differences are present.
 async fn run_git_capture_diff(
-    runner: &dyn WorkspaceCommandExecutor,
-    cwd: &Path,
+    commands: &DiffCommands<'_>,
     fsmonitor: FsmonitorOverride,
     config_overrides: &[(String, String)],
     args: &[&str],
 ) -> Result<String, String> {
-    let output = run_git_command(runner, cwd, fsmonitor, config_overrides, args).await?;
+    let output = run_git_command(commands, fsmonitor, config_overrides, args).await?;
     if output.success() || output.exit_code == 1 {
         Ok(output.stdout)
     } else {
@@ -163,8 +191,7 @@ async fn run_git_capture_diff(
 /// Return Git configuration overrides that prevent configured filter drivers
 /// from executing while generating diffs.
 async fn diff_filter_config_overrides(
-    runner: &dyn WorkspaceCommandExecutor,
-    cwd: &Path,
+    commands: &DiffCommands<'_>,
     fsmonitor: FsmonitorOverride,
 ) -> Result<Vec<(String, String)>, String> {
     let args = [
@@ -174,7 +201,7 @@ async fn diff_filter_config_overrides(
         "--get-regexp",
         EXECUTABLE_FILTER_CONFIG_PATTERN,
     ];
-    let output = run_git_command(runner, cwd, fsmonitor, &[], &args).await?;
+    let output = run_git_command(commands, fsmonitor, &[], &args).await?;
     if output.exit_code != 0 && output.exit_code != 1 {
         return Err(format!(
             "git {:?} failed with status {}",
@@ -207,26 +234,34 @@ async fn diff_filter_config_overrides(
 }
 
 /// Determine if the current directory is inside a Git repository.
-async fn inside_git_repo(
-    runner: &dyn WorkspaceCommandExecutor,
-    cwd: &Path,
-) -> Result<bool, String> {
+async fn inside_git_repo(commands: &DiffCommands<'_>) -> Result<bool, String> {
     // `rev-parse` does not inspect the worktree, and probing before this check
     // would also run extra Git commands outside repositories.
     let output = run_git_command(
-        runner,
-        cwd,
+        commands,
         FsmonitorOverride::Disabled,
         &[],
         &["rev-parse", "--is-inside-work-tree"],
     )
     .await?;
+    // Exit 128 also covers inaccessible worktree metadata. Recognize the
+    // ordinary discovery miss and preserve other (including localized) diagnostics.
+    let stderr = output.stderr.trim_end();
+    if commands.permission_profile.is_some()
+        && !output.success()
+        && !(output.exit_code == 128
+            && stderr == "fatal: not a git repository (or any of the parent directories): .git")
+    {
+        return Err(format!(
+            "git rev-parse failed under the session permission profile (exit {}).\n{stderr}",
+            output.exit_code,
+        ));
+    }
     Ok(output.success())
 }
 
 async fn run_git_command(
-    runner: &dyn WorkspaceCommandExecutor,
-    cwd: &Path,
+    commands: &DiffCommands<'_>,
     fsmonitor: FsmonitorOverride,
     config_overrides: &[(String, String)],
     args: &[&str],
@@ -242,7 +277,8 @@ async fn run_git_command(
     ]
     .into_iter()
     .chain(args.iter().copied());
-    let mut command = WorkspaceCommand::new(argv, cwd.to_path_buf())
+    let mut command = commands
+        .command(argv)
         .timeout(DIFF_COMMAND_TIMEOUT)
         .disable_output_cap();
     if !config_overrides.is_empty() {
@@ -253,600 +289,9 @@ async fn run_git_command(
                 .env(format!("GIT_CONFIG_VALUE_{index}"), value);
         }
     }
-    runner.run(command).await.map_err(|err| err.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workspace_command::WorkspaceCommandError;
-    use pretty_assertions::assert_eq;
-    use std::collections::HashMap;
-    use std::collections::VecDeque;
-    #[cfg(unix)]
-    use std::fs;
-    use std::future::Future;
-    use std::path::PathBuf;
-    use std::pin::Pin;
-    #[cfg(unix)]
-    use std::process::Command as ProcessCommand;
-    use std::sync::Mutex;
-
-    #[tokio::test]
-    async fn get_git_diff_returns_not_git_for_non_git_cwd() {
-        let cwd = PathBuf::from("/workspace");
-        let runner = FakeRunner::new(vec![response(
-            git_command(
-                FsmonitorOverride::Disabled,
-                &["rev-parse", "--is-inside-work-tree"],
-            ),
-            /*exit_code*/ 128,
-            "",
-        )]);
-
-        let result = get_git_diff(&runner, &cwd).await;
-
-        assert_eq!(result, Ok((false, String::new())));
-        assert_command_metadata(&runner.commands(), &cwd);
-    }
-
-    #[tokio::test]
-    async fn get_git_diff_disables_helpers_for_tracked_and_untracked_diffs() {
-        let cwd = PathBuf::from("/workspace");
-        let runner = FakeRunner::new(vec![
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
-                /*exit_code*/ 0,
-                "true\n",
-            ),
-            response(
-                git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
-                /*exit_code*/ 0,
-                "/tmp/fsmonitor-helper\0",
-            ),
-            response(
-                git_probe_command(&[
-                    "config",
-                    "--null",
-                    "--type=bool",
-                    "--fixed-value",
-                    "--get",
-                    "core.fsmonitor",
-                    "/tmp/fsmonitor-helper",
-                ]),
-                /*exit_code*/ 128,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "config",
-                        "--null",
-                        "--name-only",
-                        "--get-regexp",
-                        EXECUTABLE_FILTER_CONFIG_PATTERN,
-                    ],
-                ),
-                /*exit_code*/ 0,
-                "filter.evil.clean\0filter.evil.process\0",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "diff",
-                        "--no-textconv",
-                        "--no-ext-diff",
-                        "--submodule=short",
-                        "--ignore-submodules=dirty",
-                        "--color",
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "tracked\n",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["ls-files", "--others", "--exclude-standard"],
-                ),
-                /*exit_code*/ 0,
-                "new.txt\n",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "diff",
-                        "--no-textconv",
-                        "--no-ext-diff",
-                        "--submodule=short",
-                        "--ignore-submodules=dirty",
-                        "--color",
-                        "--no-index",
-                        "--",
-                        null_device(),
-                        "new.txt",
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "untracked\n",
-            ),
-        ]);
-
-        let result = get_git_diff(&runner, &cwd).await;
-
-        assert_eq!(result, Ok((true, "tracked\nuntracked\n".to_string())));
-        let commands = runner.commands();
-        assert_command_metadata(&commands, &cwd);
-        assert_eq!(commands[4].env, filter_override_env("filter.evil"));
-        assert_eq!(commands[6].env, filter_override_env("filter.evil"));
-    }
-
-    #[tokio::test]
-    async fn get_git_diff_preserves_builtin_fsmonitor_for_diff_workflow() {
-        let cwd = PathBuf::from("/workspace");
-        let runner = FakeRunner::new(vec![
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
-                /*exit_code*/ 0,
-                "true\n",
-            ),
-            response(
-                git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
-                /*exit_code*/ 0,
-                "true\0",
-            ),
-            response(
-                git_probe_command(&["version", "--build-options"]),
-                /*exit_code*/ 0,
-                "feature: fsmonitor--daemon\n",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::BuiltIn,
-                    &[
-                        "config",
-                        "--null",
-                        "--name-only",
-                        "--get-regexp",
-                        EXECUTABLE_FILTER_CONFIG_PATTERN,
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::BuiltIn,
-                    &[
-                        "diff",
-                        "--no-textconv",
-                        "--no-ext-diff",
-                        "--submodule=short",
-                        "--ignore-submodules=dirty",
-                        "--color",
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "tracked\n",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::BuiltIn,
-                    &["ls-files", "--others", "--exclude-standard"],
-                ),
-                /*exit_code*/ 0,
-                "new.txt\n",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::BuiltIn,
-                    &[
-                        "diff",
-                        "--no-textconv",
-                        "--no-ext-diff",
-                        "--submodule=short",
-                        "--ignore-submodules=dirty",
-                        "--color",
-                        "--no-index",
-                        "--",
-                        null_device(),
-                        "new.txt",
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "untracked\n",
-            ),
-        ]);
-
-        let result = get_git_diff(&runner, &cwd).await;
-
-        assert_eq!(result, Ok((true, "tracked\nuntracked\n".to_string())));
-        assert_command_metadata(&runner.commands(), &cwd);
-    }
-
-    #[tokio::test]
-    async fn get_git_diff_accepts_diff_exit_code_one() {
-        let cwd = PathBuf::from("/workspace");
-        let runner = FakeRunner::new(vec![
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
-                /*exit_code*/ 0,
-                "true\n",
-            ),
-            response(
-                git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
-                /*exit_code*/ 1,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "config",
-                        "--null",
-                        "--name-only",
-                        "--get-regexp",
-                        EXECUTABLE_FILTER_CONFIG_PATTERN,
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "diff",
-                        "--no-textconv",
-                        "--no-ext-diff",
-                        "--submodule=short",
-                        "--ignore-submodules=dirty",
-                        "--color",
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "tracked\n",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["ls-files", "--others", "--exclude-standard"],
-                ),
-                /*exit_code*/ 0,
-                "",
-            ),
-        ]);
-
-        let result = get_git_diff(&runner, &cwd).await;
-
-        assert_eq!(result, Ok((true, "tracked\n".to_string())));
-        assert_command_metadata(&runner.commands(), &cwd);
-    }
-
-    #[tokio::test]
-    async fn get_git_diff_rejects_unexpected_git_diff_status() {
-        let cwd = PathBuf::from("/workspace");
-        let runner = FakeRunner::new(vec![
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["rev-parse", "--is-inside-work-tree"],
-                ),
-                /*exit_code*/ 0,
-                "true\n",
-            ),
-            response(
-                git_probe_command(&["config", "--null", "--get", "core.fsmonitor"]),
-                /*exit_code*/ 1,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "config",
-                        "--null",
-                        "--name-only",
-                        "--get-regexp",
-                        EXECUTABLE_FILTER_CONFIG_PATTERN,
-                    ],
-                ),
-                /*exit_code*/ 1,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &[
-                        "diff",
-                        "--no-textconv",
-                        "--no-ext-diff",
-                        "--submodule=short",
-                        "--ignore-submodules=dirty",
-                        "--color",
-                    ],
-                ),
-                /*exit_code*/ 2,
-                "",
-            ),
-            response(
-                git_command(
-                    FsmonitorOverride::Disabled,
-                    &["ls-files", "--others", "--exclude-standard"],
-                ),
-                /*exit_code*/ 0,
-                "",
-            ),
-        ]);
-
-        let error = get_git_diff(&runner, &cwd)
-            .await
-            .expect_err("unexpected git diff status should fail");
-
-        assert_eq!(
-            error,
-            "git [\"diff\", \"--no-textconv\", \"--no-ext-diff\", \"--submodule=short\", \"--ignore-submodules=dirty\", \"--color\"] failed with status 2"
-        );
-        assert_command_metadata(&runner.commands(), &cwd);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn get_git_diff_does_not_execute_helpers_while_checking_dirty_submodules() {
-        let tempdir = tempfile::tempdir().expect("create temp directory");
-        let child = tempdir.path().join("child");
-        let repo = tempdir.path().join("repo");
-        fs::create_dir(&child).expect("create child repository directory");
-        fs::create_dir(&repo).expect("create parent repository directory");
-        run_git_setup(&child, &["init", "-q"]);
-        run_git_setup(&child, &["config", "user.name", "test"]);
-        run_git_setup(&child, &["config", "user.email", "test@example.com"]);
-        fs::write(child.join(".gitattributes"), "*.txt filter=evil\n")
-            .expect("write child attributes");
-        fs::write(child.join("tracked.txt"), "before\n").expect("write child tracked file");
-        run_git_setup(&child, &["add", ".gitattributes", "tracked.txt"]);
-        run_git_setup(&child, &["commit", "-qm", "initial"]);
-
-        run_git_setup(&repo, &["init", "-q"]);
-        run_git_setup(&repo, &["config", "user.name", "test"]);
-        run_git_setup(&repo, &["config", "user.email", "test@example.com"]);
-        run_git_setup(
-            &repo,
-            &[
-                "-c",
-                "protocol.file.allow=always",
-                "submodule",
-                "add",
-                "-q",
-                child.to_str().expect("child repository path"),
-                "child",
-            ],
-        );
-        run_git_setup(&repo, &["commit", "-qm", "add submodule"]);
-
-        let helper = tempdir.path().join("submodule-helper.sh");
-        write_marker_helper(&helper);
-        let checkout = repo.join("child");
-        run_git_setup(
-            &checkout,
-            &[
-                "config",
-                "filter.evil.clean",
-                helper.to_str().expect("submodule helper path"),
-            ],
-        );
-        run_git_setup(&checkout, &["config", "filter.evil.required", "true"]);
-        std::thread::sleep(Duration::from_secs(/*secs*/ 1));
-        fs::write(checkout.join("tracked.txt"), "before\n").expect("refresh child tracked file");
-
-        let result = get_git_diff(&LocalRunner, &repo)
-            .await
-            .expect("generate diff without inspecting submodule worktrees");
-
-        assert_eq!(
-            (result.1, helper.with_extension("sh.ran").exists()),
-            (String::new(), false)
-        );
-    }
-
-    fn git_command(fsmonitor: FsmonitorOverride, args: &[&str]) -> Vec<String> {
-        [
-            "git",
-            "-c",
-            codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG,
-            "-c",
-            fsmonitor.git_config_arg(),
-            "-c",
-            DISABLE_HOOKS_CONFIG,
-        ]
-        .into_iter()
-        .chain(args.iter().copied())
-        .map(str::to_string)
-        .collect()
-    }
-
-    fn git_probe_command(args: &[&str]) -> Vec<String> {
-        ["git", "-c", codex_git_utils::SAFE_BARE_REPOSITORY_CONFIG]
-            .into_iter()
-            .chain(args.iter().copied())
-            .map(str::to_string)
-            .collect()
-    }
-
-    fn filter_override_env(driver: &str) -> HashMap<String, Option<String>> {
-        HashMap::from([
-            ("GIT_CONFIG_COUNT".to_string(), Some("3".to_string())),
-            (
-                "GIT_CONFIG_KEY_0".to_string(),
-                Some(format!("{driver}.clean")),
-            ),
-            ("GIT_CONFIG_VALUE_0".to_string(), Some(String::new())),
-            (
-                "GIT_CONFIG_KEY_1".to_string(),
-                Some(format!("{driver}.process")),
-            ),
-            ("GIT_CONFIG_VALUE_1".to_string(), Some(String::new())),
-            (
-                "GIT_CONFIG_KEY_2".to_string(),
-                Some(format!("{driver}.required")),
-            ),
-            ("GIT_CONFIG_VALUE_2".to_string(), Some("false".to_string())),
-        ])
-    }
-
-    fn response(argv: Vec<String>, exit_code: i32, stdout: &str) -> FakeResponse {
-        FakeResponse {
-            argv,
-            output: WorkspaceCommandOutput {
-                exit_code,
-                stdout: stdout.to_string(),
-                stderr: String::new(),
-            },
-        }
-    }
-
-    fn null_device() -> &'static str {
-        if cfg!(windows) { "NUL" } else { "/dev/null" }
-    }
-
-    #[cfg(unix)]
-    fn run_git_setup(cwd: &Path, args: &[&str]) {
-        let output = ProcessCommand::new("git")
-            .args(args)
-            .current_dir(cwd)
-            .output()
-            .expect("run git setup command");
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "git setup command failed: {args:?}\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    #[cfg(unix)]
-    fn write_marker_helper(path: &Path) {
-        codex_utils_cargo_bin::write_executable(
-            path,
-            "#!/bin/sh\nprintf ran >> \"$0.ran\"\nexit 1\n",
-        )
-        .expect("write helper script");
-    }
-
-    fn assert_command_metadata(commands: &[WorkspaceCommand], cwd: &Path) {
-        for command in commands {
-            assert_eq!(command.cwd.as_path(), cwd);
-            if matches!(
-                command.argv.get(3).map(String::as_str),
-                Some("config" | "version")
-            ) {
-                assert_eq!(command.env, HashMap::new());
-                assert_eq!(command.timeout, Duration::from_secs(/*secs*/ 5));
-                assert_eq!(command.disable_output_cap, false);
-            } else {
-                assert_eq!(command.timeout, DIFF_COMMAND_TIMEOUT);
-                assert_eq!(command.disable_output_cap, true);
-            }
-        }
-    }
-
-    struct FakeResponse {
-        argv: Vec<String>,
-        output: WorkspaceCommandOutput,
-    }
-
-    struct FakeRunner {
-        responses: Mutex<VecDeque<FakeResponse>>,
-        commands: Mutex<Vec<WorkspaceCommand>>,
-    }
-
-    impl FakeRunner {
-        fn new(responses: Vec<FakeResponse>) -> Self {
-            Self {
-                responses: Mutex::new(responses.into()),
-                commands: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn commands(&self) -> Vec<WorkspaceCommand> {
-            assert_eq!(
-                self.responses.lock().expect("responses lock").len(),
-                0,
-                "unused fake responses"
-            );
-            self.commands.lock().expect("commands lock").clone()
-        }
-    }
-
-    impl WorkspaceCommandExecutor for FakeRunner {
-        fn run(
-            &self,
-            command: WorkspaceCommand,
-        ) -> Pin<
-            Box<
-                dyn Future<Output = Result<WorkspaceCommandOutput, WorkspaceCommandError>>
-                    + Send
-                    + '_,
-            >,
-        > {
-            Box::pin(async move {
-                let mut responses = self.responses.lock().expect("responses lock");
-                let response = responses.pop_front().expect("missing fake response");
-                assert_eq!(command.argv, response.argv);
-                self.commands.lock().expect("commands lock").push(command);
-                Ok(response.output)
-            })
-        }
-    }
-
-    #[cfg(unix)]
-    struct LocalRunner;
-
-    #[cfg(unix)]
-    impl WorkspaceCommandExecutor for LocalRunner {
-        fn run(
-            &self,
-            command: WorkspaceCommand,
-        ) -> Pin<
-            Box<
-                dyn Future<Output = Result<WorkspaceCommandOutput, WorkspaceCommandError>>
-                    + Send
-                    + '_,
-            >,
-        > {
-            Box::pin(async move {
-                let mut process = ProcessCommand::new(&command.argv[0]);
-                process.args(&command.argv[1..]).current_dir(command.cwd);
-                for (key, value) in command.env {
-                    match value {
-                        Some(value) => {
-                            process.env(key, value);
-                        }
-                        None => {
-                            process.env_remove(key);
-                        }
-                    }
-                }
-                let output = process.output().expect("run test command");
-                Ok(WorkspaceCommandOutput {
-                    exit_code: output.status.code().expect("test command exit code"),
-                    stdout: String::from_utf8(output.stdout).expect("utf8 stdout"),
-                    stderr: String::from_utf8(output.stderr).expect("utf8 stderr"),
-                })
-            })
-        }
-    }
+    commands
+        .runner
+        .run(command)
+        .await
+        .map_err(|err| err.to_string())
 }

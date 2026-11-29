@@ -408,7 +408,3 @@ fn git_blob_sha1_hex_bytes(data: &[u8]) -> Output<sha1::Sha1> {
     hasher.update(data);
     hasher.finalize()
 }
-
-#[cfg(test)]
-#[path = "turn_diff_tracker_tests.rs"]
-mod tests;

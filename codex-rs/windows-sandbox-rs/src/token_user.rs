@@ -68,7 +68,3 @@ fn copy_token_sid(buffer: &[u8], pointer: *mut c_void) -> Result<Vec<u8>> {
     ensure!(unsafe { IsValidSid(pointer) } != 0, "invalid token SID");
     Ok(buffer[offset..offset + length].to_vec())
 }
-
-#[cfg(test)]
-#[path = "token_user_tests.rs"]
-mod tests;

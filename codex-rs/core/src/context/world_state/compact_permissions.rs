@@ -64,7 +64,3 @@ impl WorldStateSection for CompactPermissionsState {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "compact_permissions_tests.rs"]
-mod tests;

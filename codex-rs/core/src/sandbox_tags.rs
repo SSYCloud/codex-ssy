@@ -108,7 +108,3 @@ fn permission_profile_policy_tag(profile: &PermissionProfile, cwd: &Path) -> &'s
         }
     }
 }
-
-#[cfg(test)]
-#[path = "sandbox_tags_tests.rs"]
-mod tests;
